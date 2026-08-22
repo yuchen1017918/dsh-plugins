@@ -1,0 +1,23 @@
+{
+  "name": "dsh-approval-timeout",
+  "version": "0.1.0",
+  "description": "DSH plugin: timeout-guarded fail-closed approval answerer. Wraps the approval/request waterfall with a configurable timeout so a hung or never-shown approval prompt cannot leave tool calls pending forever (community bugs #1471/#2105). Zero runtime dependencies.",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./answerer": "./src/answerer.js",
+    "./ledger": "./src/ledger.js"
+  },
+  "files": [
+    "index.js",
+    "src/"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.19"
+  },
+  "scripts": {
+    "test": "node --test"
+  }
+}

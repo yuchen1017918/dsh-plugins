@@ -1,0 +1,4 @@
+# dsh-aqua-sync bundle patch layer: registers the sync plugin row.
+- insert:
+    - id: aqua-sync
+      name: 'dsh-aqua-sync'

@@ -1,0 +1,22 @@
+{
+  "name": "dsh-qq-sender",
+  "version": "0.1.0",
+  "description": "DSH plugin: proactive QQ messaging for agents — REST-only send (no second gateway connection), delivery-ledger integration (crash-safe at-least-once) and authz gating via dsh-gateway-essentials.",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./sender": "./src/sender.js"
+  },
+  "files": [
+    "index.js",
+    "src/"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.19"
+  },
+  "dependencies": {
+    "@tencent-connect/qqbot-nodejs": "^1.0.4"
+  }
+}

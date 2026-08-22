@@ -1,0 +1,7 @@
+# Skills & MCP sidebar workbench: one bundle row mounts the host shell
+# (skill shadow provider + cordis.patch.yml disabled-row manager + Typert
+# RPC) and publishes the Web client that injects the sidebar entry +
+# fullscreen panel.
+- insert:
+    - id: skills-panel
+      name: '@dsh-external/dsh-skills-panel'

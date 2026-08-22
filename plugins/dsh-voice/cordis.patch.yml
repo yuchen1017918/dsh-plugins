@@ -1,0 +1,4 @@
+# 语音输入：对话框工具栏麦克风按钮，点击即录音
+- insert:
+    - id: dsh-voice
+      name: '@dsh-external/dsh-voice'

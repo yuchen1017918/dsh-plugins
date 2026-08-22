@@ -1,0 +1,32 @@
+# dsh-lan overlay: bind every interface so LAN devices can reach the Web UI.
+# Apply with: dsh web --patch <this-file>
+#
+# Security boundary: dsh web has no authentication layer. Binding 0.0.0.0
+# exposes remote code execution to every host that can reach this port — use
+# only on a network you trust. The /api browser-trust fence stays on: at bind
+# time the host derives its LAN IPv4 literals into the trusted authorities,
+# and any other Host still gets 403.
+#
+# Do NOT pass `--host 0.0.0.0` on the command line: the web app's flag parser
+# rejects it. This overlay sets the bind directly on the webserver row, which
+# is the composition seam the flag would have fed.
+
+- id: webserver
+  config:
+    host: 0.0.0.0
+    # Keep `--port` working by restating the bundle layer's expression.
+    port: !!js ctx.webStartup.port ?? 3080
+
+- insert:
+    # Plain-HTTP LAN pages are not secure contexts, so the browser hides
+    # crypto.randomUUID there; this host plugin injects a <head> polyfill
+    # through the webServer index tap. See index.mjs.
+    - id: lan-secure-context
+      name: 'dsh-lan'
+
+# Accessing the UI through a DNS name or alias (not an IP literal) needs that
+# authority declared, or the trust fence answers 403. Uncomment and edit:
+#
+# - id: connection
+#   config:
+#     trustedHosts: !!js ['my-hostname.local', ...ctx.webRuntime.trustedHosts]

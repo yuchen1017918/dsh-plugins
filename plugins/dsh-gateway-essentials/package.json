@@ -1,0 +1,20 @@
+{
+  "name": "dsh-gateway-essentials",
+  "version": "0.1.0",
+  "description": "DSH plugin distilled from Hermes' messaging gateway: a durable delivery ledger (crash-safe at-least-once outbound replies) and an allowlist authorization engine for IM gateway plugins. Zero runtime dependencies.",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./ledger": "./src/ledger.js",
+    "./authz": "./src/authz.js"
+  },
+  "files": [
+    "index.js",
+    "src/"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.19"
+  }
+}

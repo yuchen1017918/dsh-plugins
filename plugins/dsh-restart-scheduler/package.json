@@ -1,0 +1,36 @@
+{
+  "name": "@dsh-external/dsh-restart-scheduler",
+  "version": "0.1.0",
+  "description": "重启调度器：任意 Web 会话都可以预约重启 DSH；到点时若还有其他会话正在工作（turn 未闭合），自动等待其空闲再重启（超过 maxWaitMs 强制重启）。侧边栏 Restart 入口 + 倒计时弹窗。",
+  "type": "module",
+  "main": "./lib/index.js",
+  "exports": {
+    ".": {
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "default": "./lib/client.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": "^22.19.0 || >=24.0.0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-runtime"
+      ]
+    }
+  }
+}

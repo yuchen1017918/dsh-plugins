@@ -1,0 +1,4 @@
+# 轨迹手风琴：工具调用与思考块「展开下一个、收起上一个」
+- insert:
+    - id: trajectory-accordion
+      name: '@dsh-external/dsh-trajectory-accordion'

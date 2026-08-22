@@ -1,0 +1,17 @@
+{
+  "name": "dsh-hermes-bridge3",
+  "version": "0.1.1",
+  "description": "dsh plugin: exposes Hermes messaging conversations (via `hermes mcp serve`) as dsh tools, with a configurable startup timeout for Hermes' slow cold start.",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js"
+  },
+  "files": [
+    "index.js"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.0"
+  }
+}

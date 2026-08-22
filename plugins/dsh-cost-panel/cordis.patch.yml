@@ -1,0 +1,5 @@
+# Cost & token sidebar workbench: one bundle row mounts the host shell and
+# publishes the Web client that injects the sidebar entry + fullscreen panel.
+- insert:
+    - id: cost-panel
+      name: '@dsh-external/dsh-cost-panel'

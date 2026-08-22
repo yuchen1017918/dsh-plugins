@@ -1,0 +1,5 @@
+# 新对话页问候语 + 推荐提示词：一个 bundle 行挂载宿主 shell，并发布
+# Web 客户端，在 hero 空态注入问候语块与推荐提示词芯片。
+- insert:
+    - id: greeting
+      name: '@dsh-external/dsh-greeting'

@@ -1,0 +1,24 @@
+{
+  "name": "dsh-session-guard",
+  "version": "0.1.0",
+  "description": "DSH plugin: quarantines corrupt session logs so one broken artifact can no longer take down the whole session list (community bugs #1043/#1473/#1550/#2590/#2002). Wraps the shared SessionPersistence instance (sweep-retry on list, quarantine-on-corruption on load/inspect) and ships a session_guard doctor tool. Zero runtime dependencies.",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./probe": "./src/probe.js",
+    "./quarantine": "./src/quarantine.js",
+    "./wrapper": "./src/wrapper.js"
+  },
+  "files": [
+    "index.js",
+    "src/"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.19"
+  },
+  "scripts": {
+    "test": "node --test"
+  }
+}

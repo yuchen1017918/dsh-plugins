@@ -1,0 +1,56 @@
+/** UI copy for the context menu (zh / en), registered under the
+ *  `dsh-context-menu` locale namespace. */
+
+export const NS = 'dsh-context-menu'
+
+export const en = {
+  'menu.copyText': 'Copy text',
+  'menu.copyMarkdown': 'Copy Markdown',
+  'menu.quote': 'Quote into composer',
+  'menu.branch': 'Branch from here',
+  'menu.branchRunning': 'Branch from here (still running)',
+  'menu.copyId': 'Copy message ID',
+  'menu.openSession': 'Open session',
+  'menu.forkSession': 'Fork this session',
+  'menu.copySessionId': 'Copy session ID',
+  'toast.copied': 'Copied',
+  'toast.quoteInserted': 'Quote inserted',
+  'toast.quoteCopied': 'Composer unavailable — quote copied to clipboard',
+  'toast.forkFailed': 'Branch failed — turn may still be running',
+  'toast.idCopied': 'ID copied',
+  'sel.copy': 'Copy',
+  'sel.quote': 'Quote',
+  'msg.edit': 'Edit',
+  'edit.cancel': 'Cancel',
+  'edit.send': 'Send',
+  'edit.count': 'Edited {count}×',
+  'edit.prev': 'Previous version',
+  'edit.next': 'Next version',
+  'toast.sendFailed': 'Send failed',
+} as const
+
+export const zh: Record<keyof typeof en, string> = {
+  'menu.copyText': '复制文本',
+  'menu.copyMarkdown': '复制 Markdown',
+  'menu.quote': '引用到输入框',
+  'menu.branch': '从此处分支',
+  'menu.branchRunning': '从此处分支（进行中）',
+  'menu.copyId': '复制消息 ID',
+  'menu.openSession': '打开会话',
+  'menu.forkSession': '从此会话分支',
+  'menu.copySessionId': '复制会话 ID',
+  'toast.copied': '已复制',
+  'toast.quoteInserted': '已插入引用',
+  'toast.quoteCopied': '输入框不可用，引用已复制到剪贴板',
+  'toast.forkFailed': '分支失败：该回合可能仍在进行',
+  'toast.idCopied': 'ID 已复制',
+  'sel.copy': '复制',
+  'sel.quote': '引用',
+  'msg.edit': '修改',
+  'edit.cancel': '取消',
+  'edit.send': '发送',
+  'edit.count': '已修改 {count} 次',
+  'edit.prev': '上一个版本',
+  'edit.next': '下一个版本',
+  'toast.sendFailed': '发送失败',
+}

@@ -1,0 +1,6 @@
+# Right-click context menus for the DSH Web UI: one bundle row mounts the host
+# shell and publishes the Web client that intercepts contextmenu events on chat
+# message rows and sidebar session rows.
+- insert:
+    - id: context-menu
+      name: '@dsh-external/dsh-context-menu'

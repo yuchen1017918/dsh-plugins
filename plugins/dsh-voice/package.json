@@ -1,0 +1,36 @@
+{
+  "name": "@dsh-external/dsh-voice",
+  "version": "0.1.0",
+  "description": "语音输入：在对话框工具栏（Workspace / 模式 / 模型 那一行）最左侧注入麦克风按钮，点击即录音——优先走浏览器 Web Speech 实时转写并写入输入框草稿，不可用时降级为 MediaRecorder 录音并保存音频文件。",
+  "type": "module",
+  "main": "./lib/index.js",
+  "exports": {
+    ".": {
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "default": "./lib/client.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": "^22.19.0 || >=24.0.0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-runtime"
+      ]
+    }
+  }
+}

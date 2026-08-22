@@ -1,0 +1,8 @@
+# 重启调度器：任意会话预约重启，忙时会话自动避让
+- insert:
+    - id: restart-scheduler
+      name: '@dsh-external/dsh-restart-scheduler'
+      config:
+        restartScript: /home/yuchen_wang/workspace/dsh-restart5.sh
+        graceSeconds: 5
+        maxWaitMs: 600000

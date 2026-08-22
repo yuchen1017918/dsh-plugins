@@ -1,0 +1,8 @@
+{
+  "name": "dsh-plugins",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Self-developed plugin collection for DeepSeek Harness (DSH)",
+  "license": "MIT",
+  "type": "module"
+}
