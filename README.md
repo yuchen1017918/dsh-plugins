@@ -59,12 +59,47 @@ dsh plugin --profile web add link:$PWD/plugins/dsh-context-menu
 
 按本机 WSL 环境编写（tmux 托管、端口 3080、单实例锁、启动后防"假成功"复核、LAN IP 自动探测）。**路径常量在文件头部可改**，换机器部署时只需调整 `REPO_DIR`、`PNPM`、`LOG_FILE` 三个变量。
 
-## 第三方依赖 / Credits
+## 上游与致谢 / Upstream & Credits
 
-以下项目为**上游第三方**，本仓库不打包、不下发，仅作引用与致谢：
+本仓库是**魔改 + 自研**混合集合：部分插件 fork 自社区开源项目（改动后打包、版本号独立演进），
+其余为原创。按证据等级致谢如下。
 
-- [dsh-cost-meter](https://github.com/Han-1413141/dsh-cost-meter) — DeepSeek Harness 会话费用统计（MIT, © dsh-cost-meter contributors）。`dsh-cost-panel` 的后端服务，请从上仓库安装最新版。
-- [dsh-whale-pet](https://github.com/rongzi5/dsh-whale-pet) — `@deepseek-ai/dsh-client-ui-whale-pet` 官方包镜像（MIT, © DeepSeek）：帧级 3D 鲸鱼桌宠。请从 npm 直接安装：`dsh plugin --profile web add @deepseek-ai/dsh-client-ui-whale-pet`。
+### 魔改自上游（fork & heavily modified）
+
+| 本仓库插件 | 上游仓库 / 包 | 上游许可 |
+|---|---|---|
+| `dsh-automation` | [titanwings/dsh-automation](https://github.com/titanwings/dsh-automation) | MIT |
+| `dsh-code-security` | [ihuajiu/dsh-code-security](https://github.com/ihuajiu/dsh-code-security)（再上游 [OpenAI codex-security](https://github.com/openai/codex-security)） | Apache-2.0 |
+| `dsh-vscode-panel` | [Fengze233/dsh-vscode](https://github.com/Fengze233/dsh-vscode) | MIT |
+| `dsh-lan` | [moxisuki/dsh-lan](https://github.com/moxisuki/dsh-lan) | MIT |
+| `dsh-voice` | [anweat/dsh-voice-webspeech](https://github.com/anweat/dsh-voice-webspeech)（npm `dsh-voice-webspeech`） | MIT |
+| `dsh-cost-panel` | npm [`dsh-cost-panel`](https://www.npmjs.com/package/dsh-cost-panel)（v1.6.1，作者 sjtuszh） | — |
+| `dsh-skills-panel` | npm [`@linxin666/dsh-client-ui-skill-explorer`](https://www.npmjs.com/package/@linxin666/dsh-client-ui-skill-explorer)（源码 [zhu1090093659/dsh-web-ui](https://github.com/zhu1090093659/dsh-web-ui)） | — |
+| `dsh-context-menu` | npm [`@nacocx/dsh-ui-context-menu`](https://www.npmjs.com/package/@nacocx/dsh-ui-context-menu) | — |
+
+以上插件的 LICENSE 均已在各自目录内保留（如 `dsh-vscode-panel/LICENSE` © Fengze233、`dsh-code-security/LICENSE` Apache-2.0），符合上游许可条款。
+
+### 派生 / 集成对象
+
+| 本仓库插件 | 上游 | 说明 |
+|---|---|---|
+| `dsh-gateway-essentials` | [NousResearch/HermesAgent](https://github.com/NousResearch/HermesAgent)（MIT） | 从 Hermes 消息网关提炼台账与鉴权两件套 |
+| `dsh-hermes-bridge3` | [NousResearch/HermesAgent](https://github.com/NousResearch/HermesAgent)（MIT） | 桥接 Hermes 自身的 `mcp serve` |
+
+### 相关社区项目（同族参考，未打包）
+
+- [dsh-cost-meter](https://github.com/Han-1413141/dsh-cost-meter) — MIT，© dsh-cost-meter contributors。`dsh-cost-panel` 的后端服务，请从上仓库安装最新版。
+- [dsh-whale-pet](https://github.com/rongzi5/dsh-whale-pet) — `@deepseek-ai/dsh-client-ui-whale-pet` 官方包镜像（MIT, © DeepSeek）。请从 npm 直接安装：`dsh plugin --profile web add @deepseek-ai/dsh-client-ui-whale-pet`。
+- [dsh-client-ui-aqua](https://www.npmjs.com/package/dsh-client-ui-aqua) — aqua 毛玻璃主题本体，`dsh-aqua-sync` 是它的跨 origin 同步扩展，主题请从 npm 安装。
+
+### 原创（in-house）
+
+`dsh-approval-timeout`、`dsh-aqua-sync`、`dsh-greeting`、`dsh-qq-sender`、`dsh-restart-scheduler`、
+`dsh-session-guard`、`dsh-trajectory-accordion`（另含同类社区项目参考：
+[`dsh-plugin-greeter`](https://www.npmjs.com/package/dsh-plugin-greeter)、[`dsh-smart-restart`](https://www.npmjs.com/package/dsh-smart-restart)）。
+
+> 若发现某插件来源标注有误或遗漏（本仓库插件多为社区采集 + 魔改演进，历史来源可能不完整），
+> 欢迎提 Issue 或 PR 指正，我们会及时修正致谢。
 
 ## 许可
 
