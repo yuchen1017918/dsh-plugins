@@ -3,7 +3,7 @@
 //       node scripts/build.mjs --test     # 只构建测试
 //       node scripts/build.mjs --watch    # 监听模式
 import { build, context } from 'esbuild';
-import { readdirSync } from 'node:fs';
+import { readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildBridgeClient } from './bridge-build.mjs';
 
@@ -24,6 +24,13 @@ const ext = {
   entryPoints: ['src/extension.ts'],
   outfile: 'out/extension.js',
   external: ['vscode'],
+  ...common,
+};
+
+// 卸载钩子入口：VS Code 卸载扩展时执行（node ./out/uninstall.js），随扩展包分发
+const uninstall = {
+  entryPoints: ['src/uninstall.ts'],
+  outfile: 'out/uninstall.js',
   ...common,
 };
 
@@ -48,7 +55,11 @@ const bridgeBuildOpts = {
   outDir: join('out', 'bridge-client'),
 };
 
-const configs = testOnly ? [tests] : [ext, tests];
+// 构建前清空 out/：删除的源文件（如已移除的测试）不会以旧产物残留，
+// 避免 node --test 收集到失效产物导致测试数虚高（历史教训：88 vs 75）。
+rmSync(join(process.cwd(), 'out'), { recursive: true, force: true });
+
+const configs = testOnly ? [tests, uninstall] : [ext, tests, uninstall];
 if (watch) {
   await Promise.all(configs.map((c) => context(c).then((ctx) => ctx.watch())));
   // 监听模式下桥接客户端仅构建一次（未对 core.js/client.js 挂 watcher，改动需重启 watch）

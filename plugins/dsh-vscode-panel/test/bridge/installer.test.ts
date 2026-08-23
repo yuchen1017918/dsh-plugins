@@ -8,6 +8,7 @@ import {
   uninstallBridge,
   detectProfileDir,
   createNodeFs,
+  bridgeTargetDirs,
   BRIDGE_BEGIN_MARK,
   BRIDGE_END_MARK,
   BRIDGE_BEGIN_MARK_WAS_EMPTY,
@@ -18,7 +19,9 @@ import {
 // 内存 fs：files 是路径→内容，dirs 是目录集合。
 // copyDir 落一个含 `"name"` 的 package.json，满足幂等分支「读 package.json 验证」的要求，
 // 同时让 exists(dest) 为真；真实递归复制由生产侧的 createNodeFs（fs.cpSync recursive）负责，此处不模拟。
-function makeMemFs(init: Record<string, string> = {}): InstallerFs {
+// copyPkgVersion 指定时，复制产物带该版本号（模拟真实复制「随附版本的包」），
+// 供「版本不一致强制重装」用例断言刷新结果。
+function makeMemFs(init: Record<string, string> = {}, copyPkgVersion?: string): InstallerFs {
   const files = new Map(Object.entries(init));
   const dirs = new Set<string>();
   return {
@@ -26,8 +29,13 @@ function makeMemFs(init: Record<string, string> = {}): InstallerFs {
     readFile: (p) => { const v = files.get(p); if (v === undefined) throw new Error(`no such file: ${p}`); return v; },
     writeFile: (p, c) => { files.set(p, c); },
     mkdir: (p) => { dirs.add(p); },
-    copyDir: (src, dest) => { dirs.add(dest); files.set(`${dest}/package.json`, `{"name":"dsh-vscode-bridge","copied":"${src}"}`); },
-    rmDir: (p) => { dirs.delete(p); },
+    copyDir: (src, dest) => {
+      dirs.add(dest);
+      files.set(`${dest}/package.json`, copyPkgVersion
+        ? `{"name":"dsh-vscode-bridge","version":"${copyPkgVersion}"}`
+        : `{"name":"dsh-vscode-bridge","copied":"${src}"}`);
+    },
+    rmDir: (p) => { dirs.delete(p); for (const k of [...files.keys()]) { if (k.startsWith(`${p}/`)) files.delete(k); } },
     readdir: () => [],
   };
 }
@@ -54,6 +62,50 @@ test('installBridge 幂等：第二次安装不重复追加条目', () => {
   assert.ok(after1.includes(BRIDGE_BEGIN_MARK));
   assert.ok(after1.includes('- id: dsh-vscode-bridge'));
   assert.ok(after1.includes('# 用户自己的内容')); // 不覆盖用户内容
+});
+
+test('已装包版本与随附版本不一致：强制重装刷新为新版本', () => {
+  const profile = '/home/u/.dsh/profiles/web';
+  const patchPath = `${profile}/cordis.patch.yml`;
+  const source = '/ext/bridge-client';
+  // 源包带版本 0.2.2，复制产物同样带 0.2.2（模拟真实递归复制随附包）
+  const fs = makeMemFs({
+    [patchPath]: '[]\n',
+    [`${source}/package.json`]: JSON.stringify({ name: 'dsh-vscode-bridge', version: '0.2.2' }),
+  }, '0.2.2');
+  fs.mkdir(profile);
+  const opts = { dshHome: '/home/u/.dsh', bridgeSourceDir: source, fs };
+  installBridge(opts); // 首次安装：版本 0.2.2
+  // 模拟升级前的旧版本残留（例如 0.2.1 安装的包，version 不一致）
+  for (const t of bridgeTargetDirs(profile)) {
+    fs.writeFile(`${t}/package.json`, JSON.stringify({ name: 'dsh-vscode-bridge', version: '0.2.1' }));
+  }
+  const r = installBridge(opts); // 幂等分支：版本不一致 → 判定不可用 → 强制重装
+  assert.equal(r.status, 'ok');
+  for (const t of bridgeTargetDirs(profile)) {
+    const pkg = JSON.parse(fs.readFile(`${t}/package.json`));
+    assert.equal(pkg.version, '0.2.2'); // 已刷新为随附版本
+  }
+});
+
+test('随附版本未知（源包不可读）：不比版本，可用即跳过（防误重装）', () => {
+  const profile = '/home/u/.dsh/profiles/web';
+  const patchPath = `${profile}/cordis.patch.yml`;
+  // source 目录无 package.json → 版本读取失败 → 退回「只看 name」的旧行为
+  const fs = makeMemFs({ [patchPath]: '[]\n' });
+  fs.mkdir(profile);
+  let copies = 0;
+  const countingFs: InstallerFs = {
+    ...fs,
+    copyDir: (src, dest) => { copies += 1; fs.copyDir(src, dest); },
+  };
+  const opts = { dshHome: '/home/u/.dsh', bridgeSourceDir: '/ext/bridge-client', fs: countingFs };
+  installBridge(opts);
+  const afterFirst = copies; // 首次安装的复制次数（双位置 = 2）
+  assert.ok(afterFirst > 0);
+  const r = installBridge(opts);
+  assert.equal(r.status, 'ok');
+  assert.equal(copies, afterFirst); // 无重装：复制次数不变
 });
 
 test('uninstallBridge 还原用户内容并删除桥接目录', () => {
@@ -243,4 +295,220 @@ test('幂等分支 package.json 不可读、rmDir+copyDir 成功 → ok、patch 
   const pkg = fs.readFile(`${bridgeDir}/package.json`);
   assert.ok(pkg.includes('"name"'));
   assert.ok(pkg.includes(opts.bridgeSourceDir));
+});
+
+// —— 双位置安装（Windows/WSL 兼容）：primary=profiles/web/node_modules，secondary=profiles/node_modules ——
+
+test('bridgeTargetDirs 不传 npm 位置时返回 primary 与 secondary 两个目标目录', () => {
+  const profile = '/home/u/.dsh/profiles/web';
+  const dirs = bridgeTargetDirs(profile);
+  assert.deepEqual(dirs, [
+    '/home/u/.dsh/profiles/web/node_modules/dsh-vscode-bridge',
+    '/home/u/.dsh/profiles/node_modules/dsh-vscode-bridge',
+  ]);
+});
+
+test('bridgeTargetDirs 传入 npm 位置时返回三个目标目录（顺序固定）', () => {
+  const profile = '/home/u/.dsh/profiles/web';
+  const npmGlobal = '/c/Users/u/AppData/Roaming/npm/node_modules';
+  const dirs = bridgeTargetDirs(profile, npmGlobal);
+  assert.deepEqual(dirs, [
+    '/home/u/.dsh/profiles/web/node_modules/dsh-vscode-bridge',
+    '/home/u/.dsh/profiles/node_modules/dsh-vscode-bridge',
+    '/c/Users/u/AppData/Roaming/npm/node_modules/dsh-vscode-bridge',
+  ]);
+});
+
+test('首次安装：primary 与 secondary 两处目录均被创建', () => {
+  const profile = '/home/u/.dsh/profiles/web';
+  const patchPath = `${profile}/cordis.patch.yml`;
+  const original = '# 用户自己的内容\n';
+  const fs = makeMemFs({ [patchPath]: original });
+  fs.mkdir(profile);
+  const opts = { dshHome: '/home/u/.dsh', bridgeSourceDir: '/ext/bridge-client', fs };
+  const r = installBridge(opts);
+  assert.equal(r.status, 'ok');
+  const [primary, secondary] = bridgeTargetDirs(profile);
+  assert.equal(fs.exists(primary), true);
+  assert.equal(fs.exists(secondary), true);
+  // bridgeDir 语义保持为 primary 路径（兼容既有）。
+  assert.equal(r.bridgeDir, primary);
+});
+
+test('首次安装 secondary copyDir 抛错 → degraded、patch 字节还原、primary 也已清理', () => {
+  const profile = '/home/u/.dsh/profiles/web';
+  const patchPath = `${profile}/cordis.patch.yml`;
+  const original = '# 用户自己的内容\n- id: user-plugin\n  name: user-plugin\n';
+  const fs = makeFailableFs({ [patchPath]: original });
+  fs.mkdir(profile);
+  const opts = { dshHome: '/home/u/.dsh', bridgeSourceDir: '/ext/bridge-client', fs };
+
+  // 仅让 secondary copyDir 失败：首次 primary 复制后，secondary 复制抛错。
+  const secondary = `${profile}/../node_modules/dsh-vscode-bridge`;
+  const realCopy = fs.copyDir.bind(fs);
+  let primaryCopied = false;
+  fs.copyDir = (src, dest) => {
+    // 第一次调用（primary）成功；第二次调用（secondary）抛错。
+    if (dest === secondary || primaryCopied) {
+      throw new Error(`EACCES: copy failed: ${src}`);
+    }
+    primaryCopied = true;
+    realCopy(src, dest);
+  };
+
+  const r = installBridge(opts);
+  assert.equal(r.status, 'degraded');
+  assert.ok(r.reason && /copy/i.test(r.reason), 'reason 应包含失败位置');
+  assert.equal(fs.readFile(patchPath), original); // patch 字节级还原
+  const [pDir, sDir] = bridgeTargetDirs(profile);
+  assert.equal(fs.exists(pDir), false); // primary 已清理
+  assert.equal(fs.exists(sDir), false);
+});
+
+test('幂等分支 secondary 缺失（dsh 升级清理 fallback）→ 自愈补回 secondary 且 primary 不动', () => {
+  const profile = '/home/u/.dsh/profiles/web';
+  const patchPath = `${profile}/cordis.patch.yml`;
+  const original = '# 用户自己的内容\n';
+  const fs = makeFailableFs({ [patchPath]: original });
+  fs.mkdir(profile);
+  const opts = { dshHome: '/home/u/.dsh', bridgeSourceDir: '/ext/bridge-client', fs };
+  installBridge(opts); // 正常完成首次安装，两处均存在
+
+  // 记录 primary 副本内容，再模拟 dsh 升级清理 secondary。
+  const [primary, secondary] = bridgeTargetDirs(profile);
+  const primaryPkg = fs.readFile(`${primary}/package.json`);
+  fs.rmDir(secondary);
+  assert.equal(fs.exists(secondary), false);
+
+  const r = installBridge(opts); // 幂等分支：secondary 缺失 → 自愈补回
+  assert.equal(r.status, 'ok');
+  assert.equal(fs.exists(secondary), true);
+  // primary 保持原样（未被重装覆盖）。
+  assert.equal(fs.readFile(`${primary}/package.json`), primaryPkg);
+});
+
+test('uninstallBridge：两处目录均删除', () => {
+  const profile = '/home/u/.dsh/profiles/web';
+  const patchPath = `${profile}/cordis.patch.yml`;
+  const original = '# 用户自己的内容\n';
+  const fs = makeMemFs({ [patchPath]: original });
+  fs.mkdir(profile);
+  const opts = { dshHome: '/home/u/.dsh', bridgeSourceDir: '/ext/bridge-client', fs };
+  installBridge(opts);
+  const [primary, secondary] = bridgeTargetDirs(profile);
+  assert.equal(fs.exists(primary), true);
+  assert.equal(fs.exists(secondary), true);
+  uninstallBridge(opts);
+  assert.equal(fs.exists(primary), false);
+  assert.equal(fs.exists(secondary), false);
+});
+
+// —— 第三安装目标：npm 全局 node_modules（Windows 扩展宿主 ESM 解析可达位置）——
+
+test('传入 npmGlobalNodeModules：首次安装创建三个目标目录', () => {
+  const profile = '/home/u/.dsh/profiles/web';
+  const patchPath = `${profile}/cordis.patch.yml`;
+  const original = '# 用户自己的内容\n';
+  const npmGlobal = '/c/Users/u/AppData/Roaming/npm/node_modules';
+  // 预创建 npm 全局目录，模拟真实环境 npm 全局 node_modules 已存在
+  const fs = makeMemFs({ [patchPath]: original });
+  fs.mkdir(profile);
+  fs.mkdir(npmGlobal);
+  const opts = { dshHome: '/home/u/.dsh', bridgeSourceDir: '/ext/bridge-client', fs, npmGlobalNodeModules: npmGlobal };
+  const r = installBridge(opts);
+  assert.equal(r.status, 'ok');
+  const targets = bridgeTargetDirs(profile, npmGlobal);
+  assert.equal(targets.length, 3);
+  for (const t of targets) {
+    assert.equal(fs.exists(t), true, `${t} 应被创建`);
+  }
+  // bridgeDir 仍指向 primary
+  assert.equal(r.bridgeDir, targets[0]);
+});
+
+test('npm 目标 copyDir 失败 → degraded + patch 字节还原 + primary/secondary 已清理', () => {
+  const profile = '/home/u/.dsh/profiles/web';
+  const patchPath = `${profile}/cordis.patch.yml`;
+  const original = '# 用户自己的内容\n- id: user-plugin\n  name: user-plugin\n';
+  const npmGlobal = '/c/Users/u/AppData/Roaming/npm/node_modules';
+  const fs = makeFailableFs({ [patchPath]: original });
+  fs.mkdir(profile);
+  fs.mkdir(npmGlobal);
+  const opts = { dshHome: '/home/u/.dsh', bridgeSourceDir: '/ext/bridge-client', fs, npmGlobalNodeModules: npmGlobal };
+
+  // 仅让 npm 目标（第三个）copyDir 失败：前两个成功后，第三个复制抛错。
+  const npmTarget = `${npmGlobal}/dsh-vscode-bridge`;
+  const realCopy = fs.copyDir.bind(fs);
+  fs.copyDir = (src, dest) => {
+    if (dest === npmTarget) {
+      throw new Error(`EACCES: copy failed: ${src}`);
+    }
+    realCopy(src, dest);
+  };
+
+  const r = installBridge(opts);
+  assert.equal(r.status, 'degraded');
+  assert.ok(r.reason && r.reason.includes(npmTarget), 'reason 应包含失败目标路径');
+  // patch 字节级还原
+  assert.equal(fs.readFile(patchPath), original);
+  // 三个目标全部清理（primary/secondary 已复制也要回滚清除）
+  for (const t of bridgeTargetDirs(profile, npmGlobal)) {
+    assert.equal(fs.exists(t), false, `${t} 应被清理`);
+  }
+});
+
+test('幂等分支 npm 目标缺失 → 自愈补回该目标且其他不动', () => {
+  const profile = '/home/u/.dsh/profiles/web';
+  const patchPath = `${profile}/cordis.patch.yml`;
+  const original = '# 用户自己的内容\n';
+  const npmGlobal = '/c/Users/u/AppData/Roaming/npm/node_modules';
+  const fs = makeMemFs({ [patchPath]: original });
+  fs.mkdir(profile);
+  fs.mkdir(npmGlobal);
+  const opts = { dshHome: '/home/u/.dsh', bridgeSourceDir: '/ext/bridge-client', fs, npmGlobalNodeModules: npmGlobal };
+  installBridge(opts); // 正常完成首次安装，三处均存在
+
+  // 记录 primary 副本内容，再模拟 npm 全局目标被清理。
+  const [primary, secondary, npmTarget] = bridgeTargetDirs(profile, npmGlobal);
+  const primaryPkg = fs.readFile(`${primary}/package.json`);
+  const secondaryPkg = fs.readFile(`${secondary}/package.json`);
+  fs.rmDir(npmTarget);
+  assert.equal(fs.exists(npmTarget), false);
+
+  const r = installBridge(opts); // 幂等分支：npm 目标缺失 → 自愈补回
+  assert.equal(r.status, 'ok');
+  assert.equal(fs.exists(npmTarget), true);
+  // primary / secondary 保持原样（未被重装覆盖）。
+  assert.equal(fs.readFile(`${primary}/package.json`), primaryPkg);
+  assert.equal(fs.readFile(`${secondary}/package.json`), secondaryPkg);
+});
+
+test('uninstall：三个目标目录全删', () => {
+  const profile = '/home/u/.dsh/profiles/web';
+  const patchPath = `${profile}/cordis.patch.yml`;
+  const original = '# 用户自己的内容\n';
+  const npmGlobal = '/c/Users/u/AppData/Roaming/npm/node_modules';
+  const fs = makeMemFs({ [patchPath]: original });
+  fs.mkdir(profile);
+  fs.mkdir(npmGlobal);
+  const opts = { dshHome: '/home/u/.dsh', bridgeSourceDir: '/ext/bridge-client', fs, npmGlobalNodeModules: npmGlobal };
+  installBridge(opts);
+  const targets = bridgeTargetDirs(profile, npmGlobal);
+  for (const t of targets) {
+    assert.equal(fs.exists(t), true);
+  }
+  uninstallBridge(opts);
+  for (const t of targets) {
+    assert.equal(fs.exists(t), false, `${t} 应被删除`);
+  }
+});
+
+test('不传 npmGlobalNodeModules：目标数组仅两项，与旧双位置行为完全一致', () => {
+  const profile = '/home/u/.dsh/profiles/web';
+  const dirs = bridgeTargetDirs(profile);
+  assert.equal(dirs.length, 2);
+  assert.deepEqual(dirs, [
+    '/home/u/.dsh/profiles/web/node_modules/dsh-vscode-bridge',
+    '/home/u/.dsh/profiles/node_modules/dsh-vscode-bridge',
+  ]);
 });

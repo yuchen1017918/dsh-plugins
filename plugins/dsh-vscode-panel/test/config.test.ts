@@ -10,7 +10,8 @@ test('合法配置原样通过', () => {
   assert.deepEqual(errors, []);
   assert.deepEqual(config, {
     host: 'localhost', port: 4000, autoStart: false, stopOnExit: false, extraArgs: ['--trusted-host', 'x:1'],
-    bridgeEnabled: true, workspaceRootIndex: 0, silenceWarning: false,
+    bridgeEnabled: true, workspaceRootIndex: 0, silenceWarning: false, executablePath: '',
+    openInBrowser: false, remoteEnabled: false, imageFallback: true,
   });
 });
 
@@ -61,4 +62,64 @@ test('normalizeConfig 处理桥接新设置项的缺省与非法值', () => {
   const r3 = normalizeConfig({ workspaceRootIndex: -1 });
   assert.equal(r3.config.workspaceRootIndex, 0); // 非法回退默认
   assert.equal(r3.errors.length, 1);
+});
+
+test('workspaceRootIndex 非法分支逐类回退并记录错误', () => {
+  // 非整数（1.5 / NaN）与类型错误（字符串）都必须回退 0 并记录 error
+  const r1 = normalizeConfig({ workspaceRootIndex: 1.5 });
+  assert.equal(r1.config.workspaceRootIndex, 0);
+  assert.equal(r1.errors.length, 1);
+  const r2 = normalizeConfig({ workspaceRootIndex: Number.NaN });
+  assert.equal(r2.config.workspaceRootIndex, 0);
+  assert.equal(r2.errors.length, 1);
+  const r3 = normalizeConfig({ workspaceRootIndex: '2' as unknown as number });
+  assert.equal(r3.config.workspaceRootIndex, 0);
+  assert.equal(r3.errors.length, 1);
+});
+
+test('executablePath：缺省回退空串', () => {
+  const { config } = normalizeConfig({});
+  assert.equal(config.executablePath, '');
+});
+
+test('executablePath：非字符串静默回退空串', () => {
+  const r1 = normalizeConfig({ executablePath: 123 as unknown as string });
+  assert.equal(r1.config.executablePath, '');
+  assert.equal(r1.errors.length, 0); // 静默回退，不记录错误
+  const r2 = normalizeConfig({ executablePath: undefined });
+  assert.equal(r2.config.executablePath, '');
+});
+
+test('executablePath：合法值原样通过（含空串）', () => {
+  assert.equal(normalizeConfig({ executablePath: 'C:\\tools\\dsh.cmd' }).config.executablePath, 'C:\\tools\\dsh.cmd');
+  assert.equal(normalizeConfig({ executablePath: '' }).config.executablePath, '');
+});
+
+// —— v0.3.0 新设置：openInBrowser / remoteEnabled / imageFallback ——
+test('v0.3.0 新设置缺省值：openInBrowser=false / remoteEnabled=false / imageFallback=true', () => {
+  const r = normalizeConfig({});
+  assert.equal(r.config.openInBrowser, false);
+  assert.equal(r.config.remoteEnabled, false);
+  assert.equal(r.config.imageFallback, true);
+  assert.deepEqual(r.config, DEFAULTS);
+});
+
+test('v0.3.0 新设置合法值原样通过', () => {
+  const r1 = normalizeConfig({ openInBrowser: true, remoteEnabled: true, imageFallback: false });
+  assert.equal(r1.config.openInBrowser, true);
+  assert.equal(r1.config.remoteEnabled, true);
+  assert.equal(r1.config.imageFallback, false);
+  assert.equal(r1.errors.length, 0);
+});
+
+test('v0.3.0 新设置非布尔值回退默认（不记错误）', () => {
+  const r2 = normalizeConfig({ openInBrowser: 'yes' as unknown as boolean });
+  assert.equal(r2.config.openInBrowser, false);
+  const r3 = normalizeConfig({ remoteEnabled: 1 as unknown as boolean });
+  assert.equal(r3.config.remoteEnabled, false);
+  const r4 = normalizeConfig({ imageFallback: 0 as unknown as boolean });
+  assert.equal(r4.config.imageFallback, true);
+  assert.equal(r2.errors.length, 0);
+  assert.equal(r3.errors.length, 0);
+  assert.equal(r4.errors.length, 0);
 });

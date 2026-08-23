@@ -13,8 +13,139 @@ export function buildOpenFileMessage(path: string, cwd: string | undefined): { k
 /** 构造"工作区同步回执"消息（bridgeAck，path 可选） */
 export function buildSyncWorkspaceAck(ok: boolean, path?: string): { kind: 'bridgeAck'; ok: boolean; path?: string };
 
+/** 构造"复制文本"消息（iframe 页面 → 父页面 → 扩展 → 系统剪贴板） */
+export function buildCopyTextMessage(text: string, requestId: string): { kind: 'copyText'; text: string; requestId: string };
+
+/** 构造"复制文本回执"消息（父页面 → iframe 页面） */
+export function buildCopyTextAck(requestId: string, ok: boolean): { kind: 'copyTextAck'; requestId: string; ok: boolean };
+
 /** 校验来自父页面的消息 token（握手防伪） */
 export function isBridgeMessage(data: unknown, token: string): boolean;
 
 /** 握手 token 字段名（父页面发来的消息里携带） */
 export const HANDSHAKE_TOKEN_KEY: string;
+
+/** 键盘事件关键字段（getShortcutCommand 的输入，兼容真实 KeyboardEvent 与测试桩） */
+interface ShortcutEventLike {
+  key?: string;
+  metaKey?: boolean;
+  ctrlKey?: boolean;
+  shiftKey?: boolean;
+}
+
+/** 编辑命令枚举（getShortcutCommand 的返回） */
+type EditCommand = 'copy' | 'paste' | 'cut' | 'selectAll' | 'undo' | 'redo';
+
+/**
+ * 从键盘事件判定"标准编辑快捷键"命令（VS Code 吞掉 iframe 内 Cmd+C/V/A 的修复）。
+ * 命中返回对应编辑命令；未命中返回 null（调用方应放行原事件）。
+ */
+export function getShortcutCommand(e: ShortcutEventLike | null | undefined): EditCommand | null;
+
+/** 判定元素是否为可编辑元素（textarea / 可输入 input / contenteditable） */
+export function isEditableElement(el: unknown): boolean;
+
+/** 计算在 [start, end) 选区插入 text 后的新值（越界/负值归一） */
+export function computeInsertedValue(
+  value: string | null | undefined,
+  start: number,
+  end: number,
+  text: string,
+): string;
+
+/** 构造"读取剪贴板"消息（iframe 页面 → 父页面 → 扩展 → 系统剪贴板读取，粘贴兜底用） */
+export function buildReadTextMessage(requestId: string): { kind: 'readText'; requestId: string };
+
+/** 构造"读取剪贴板回执"消息（父页面 → iframe 页面）；成功带 text，失败省略 text */
+export function buildReadTextAck(
+  requestId: string,
+  ok: boolean,
+  text?: string,
+): { kind: 'readTextAck'; requestId: string; ok: boolean; text?: string };
+// —— v0.3.0 图片缓存降级消息（与 core.js 运行时导出保持一致） ——
+
+/** 图片缓存文件扩展名白名单 */
+export const IMAGE_CACHE_EXTENSIONS: readonly string[];
+
+/**
+ * 生成图片缓存文件名（不含目录）：dsh-imgcache-<ts>-<i><ext>。
+ * 扩展名不在白名单返回 null。
+ */
+export function imageCacheFilename(timestamp: string | number, index: number, ext: string): string | null;
+
+/** 构造「保存图片」上行消息 */
+export function buildSaveImageRequest(
+  requestId: string,
+  name: string,
+  dataB64: string,
+  sessionCwd: string | undefined,
+): { kind: 'saveImage'; requestId: string; name: string; dataB64: string; sessionCwd?: string };
+
+/** 解析「保存图片」回执；requestId 不匹配或形状不合法返回 null */
+export function parseSaveImageAck(
+  data: unknown,
+  expectedRequestId: string,
+): { ok: boolean; path?: string } | null;
+
+/** 构造「删除图片缓存」上行消息 */
+export function buildDeleteImagesRequest(
+  requestId: string,
+  paths: string[],
+): { kind: 'deleteImages'; requestId: string; paths: string[] };
+
+/** 解析「删除图片缓存」回执；requestId 不匹配或形状不合法返回 null */
+export function parseDeleteImagesAck(data: unknown, expectedRequestId: string): { ok: boolean } | null;
+
+// —— v0.3.0 图片自由上传降级（与 core.js 运行时导出保持一致） ——
+
+/** 判定一次 RPC 响应是否为「模型不支持图像输入」而被拒 */
+export function detectModelReject(data: unknown): boolean;
+
+/** 内容块数组是否含图片块 */
+export function isPromptWithImages(content: unknown): boolean;
+
+/** 提取内容块中的全部图片块（保持消息顺序=上传/发送顺序） */
+export function imageBlocksOf(content: unknown): unknown[];
+
+/** 把本条消息的图片块按顺序映射到已捕获缓存条目，返回有序子集（只引用本条消息的图片） */
+export function matchCapturedImages(
+  content: unknown,
+  entries: { key?: string; name?: string; b64?: string; mime?: string }[],
+): { key?: string; name?: string; b64?: string; mime?: string }[];
+
+/** 提取内容块中的全部文本（按顺序拼接） */
+export function extractPromptText(content: unknown): string;
+
+/** 中文数字 1..10（超出用阿拉伯数字兜底） */
+export function zhOrdinal(n: number): string;
+
+/** 构造图片地址行：图片一/图片二…：<绝对路径>（n 为 1 起序号；缺省时为 '图片：<路径>' 简写） */
+export function buildImagePointerLine(path: string, n?: number): string;
+
+/** 构造纯文本内容块数组（原文本 + 图片指针行） */
+export function buildTextOnlyContent(content: unknown, pointerLines?: string[]): { type: 'text'; text: string }[];
+
+
+/** 文件指纹（去重键）；关键字段缺失返回 null */
+export function imageCacheKey(fileLike: unknown): string | null;
+
+/** 解包 RPC 请求体 → 业务 payload（兼容 {rpcId,payload} 与直传两种形态） */
+export function unwrapRpcPayload(body: unknown): unknown;
+
+/** 以纯文本内容重构 RPC 请求（保留 type/method 与 payload 其余字段，仅换新 rpcId 与 content） */
+export function buildTextResendRequest(
+  originalBody: unknown,
+  content: { type: 'text'; text: string }[],
+): {
+  type?: string;
+  rpcId: string;
+  method?: string;
+  payload: Record<string, unknown> & { content: { type: 'text'; text: string }[] };
+};
+
+/** 从 fetch 的 input 提取 URL 字符串（string/URL(href)/Request(url)）；取不到返回 '' */
+export function resolveFetchUrl(input: unknown): string;
+
+/** 把 RPC 响应打包为携带指定 rpcId 的新 Response（降级重发响应交回 DSH 时统一请求-响应身份）；非 JSON/无 rpcId 时原样返回 */
+export function rewriteRpcId(response: unknown, rpcId: string): Promise<Response>;
+

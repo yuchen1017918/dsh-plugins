@@ -3,8 +3,153 @@
 // VS Code 动作（打开外部浏览器 / 打开文本文档），并做协议白名单与路径解析的纵深防御。
 // 依赖注入设计：生产侧接 vscode API（openExternal / showTextDocument），测试侧注入假实现，
 // 保证纯逻辑可被 node:test 直接验证。
-import { isAbsolute, resolve } from 'node:path';
+import { isAbsolute, resolve, join, basename } from 'node:path';
 import type { PanelMessage } from '../panel/html';
+
+/** 图片缓存文件名白名单正则：前缀（与 core.js 的 imageCacheFilename 一致）+ 时间戳/序号 + 白名单扩展名 */
+const IMAGE_CACHE_NAME_RE = /^dsh-imgcache-[A-Za-z0-9._:-]+-\d+\.(png|jpe?g|gif|webp)$/i;
+
+/**
+ * 已落盘图片注册表：仅允许删除「本扩展写过的」缓存文件。
+ * 这是纵深防御——即使页面被攻破/伪造 deleteImages 消息的任意路径，也无法删除工作区外的文件。
+ * 默认使用模块级共享注册表（主/次面板共享）；测试可注入独立注册表。
+ */
+export interface ImageRegistry {
+  has(p: string): boolean;
+  add(p: string): void;
+  delete(p: string): void;
+  /** 当前登记的全部路径（供全量清理迭代；返回副本，不暴露内部 Set） */
+  all(): string[];
+}
+export function createImageRegistry(): ImageRegistry {
+  const set = new Set<string>();
+  return {
+    has: (p) => set.has(p),
+    add: (p) => set.add(p),
+    delete: (p) => set.delete(p),
+    all: () => [...set],
+  };
+}
+const sharedImageRegistry = createImageRegistry();
+
+/** 图片文件写入依赖（生产接 node:fs/promises 的 writeFile/unlink） */
+export interface ImageFileDeps {
+  writeFile(path: string, dataB64: string): Thenable<void>;
+  rmFile(path: string): Thenable<void>;
+}
+
+/**
+ * 安全落盘图片缓存：仅接受绝对 cwd + 白名单文件名（无路径穿越），写入 join(cwd, name)。
+ * 成功返回 { ok: true, path } 并登记到注册表；失败返回原因（不抛异常，由调用方回 ack）。
+ */
+export async function saveImageToCwd(
+  deps: ImageFileDeps,
+  req: { cwd?: string; name: string; dataB64: string },
+  registry: ImageRegistry = sharedImageRegistry,
+): Promise<{ ok: boolean; path?: string; error?: string }> {
+  if (typeof req.cwd !== 'string' || req.cwd === '' || !isAbsolute(req.cwd)) {
+    return { ok: false, error: 'invalid cwd' };
+  }
+  // 文件名必须是普通名称（无路径分隔符/穿越）、符合白名单
+  if (typeof req.name !== 'string' || basename(req.name) !== req.name || !IMAGE_CACHE_NAME_RE.test(req.name)) {
+    return { ok: false, error: 'invalid filename' };
+  }
+  const target = join(req.cwd, req.name);
+  // 防御：产物必须是 cwd 内的精确拼接（join 结果）
+  if (target !== resolve(req.cwd, req.name)) {
+    return { ok: false, error: 'path mismatch' };
+  }
+  if (typeof req.dataB64 !== 'string' || req.dataB64 === '') {
+    return { ok: false, error: 'empty data' };
+  }
+  try {
+    await deps.writeFile(target, req.dataB64);
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+  registry.add(target);
+  return { ok: true, path: target };
+}
+
+/**
+ * 删除图片缓存：只删除注册表中「本扩展曾写过的」路径，其余一律忽略。
+ * 单个文件删除失败不中断其余；返回 { ok: true }（尽力而为，不因个别失败而整体报错）。
+ */
+export async function deleteImageFiles(
+  deps: ImageFileDeps,
+  req: { paths: string[] },
+  registry: ImageRegistry = sharedImageRegistry,
+): Promise<{ ok: boolean; error?: string }> {
+  const list = Array.isArray(req.paths) ? req.paths : [];
+  for (const p of list) {
+    if (typeof p !== 'string' || !registry.has(p)) continue;
+    try {
+      await deps.rmFile(p);
+    } catch {
+      // 删除失败（文件已被移走/权限）尽力而为，不中断其余
+    } finally {
+      registry.delete(p);
+    }
+  }
+  return { ok: true };
+}
+
+/**
+ * 全量清理图片缓存（扩展停用/服务停止时的兜底）：删除注册表中所有已写路径并清空注册表。
+ * 补充 pagehide 清理之外的生命周期缺口（关闭 VS Code/停用扩展时页面不一定会触发 pagehide）。
+ */
+export async function cleanupAllImageCaches(
+  deps: ImageFileDeps,
+  registry: ImageRegistry = sharedImageRegistry,
+): Promise<void> {
+  for (const p of registry.all()) {
+    try {
+      await deps.rmFile(p);
+    } catch {
+      // 忽略个别删除失败
+    }
+    registry.delete(p);
+  }
+}
+
+/**
+ * 扫描并清理「工作区根目录』中残留的图片降级临时文件（孤儿清理，不依赖注册表）。
+ * 背景：dsh-imgcache-* 由扩展按白名单命名落盘到工作区根；若 VS Code/扩展重启，
+ * 内存注册表（sharedImageRegistry）丢失，旧文件会成为「无人追踪的孤儿」——
+ * cleanupAllImageCaches/deleteImageFiles 都按注册表删除，找不到它们。故在扩展激活
+ * 与手动清理命令时按目录扫描，只删除符合 IMAGE_CACHE_NAME_RE（本扩展专属命名空间）的文件。
+ * @param readDir 列出目录条目（生产接 node:fs/promises.readdir）
+ * @param rmFile 删除文件（生产接 node:fs/promises.unlink）
+ * @param roots 要扫描的工作区根目录；缺失/非绝对路径跳过
+ * @returns 删除的文件数
+ */
+export async function cleanupStaleImageCaches(
+  readDir: (dir: string) => Promise<string[]>,
+  rmFile: (path: string) => Promise<void>,
+  roots: string[],
+): Promise<number> {
+  let removed = 0;
+  for (const root of roots) {
+    if (typeof root !== 'string' || root === '' || !isAbsolute(root)) continue;
+    let names: string[];
+    try {
+      names = await readDir(root);
+    } catch {
+      continue; // 目录不可读（不存在/权限）跳过
+    }
+    for (const n of names) {
+      if (typeof n === 'string' && IMAGE_CACHE_NAME_RE.test(n)) {
+        try {
+          await rmFile(join(root, n));
+          removed += 1;
+        } catch {
+          // 单个删除失败（文件已被移走/权限）尽力而为
+        }
+      }
+    }
+  }
+  return removed;
+}
 
 /** 桥接消息处理依赖（生产接 vscode API，测试注入假实现） */
 export interface BridgeMessageDeps {
@@ -16,6 +161,12 @@ export interface BridgeMessageDeps {
   showWarning(msg: string): void;
   /** 工作区根目录（相对路径解析的兜底基准，生产由扩展入口注入） */
   workspaceRoot?: string;
+  /** 写入图片缓存文件（生产接 node:fs/promises，产物 base64）——v0.3.0 图片降级用 */
+  writeFile?: (path: string, dataB64: string) => Thenable<void>;
+  /** 删除图片缓存文件（生产接 node:fs/promises）——v0.3.0 会话结束清理用 */
+  rmFile?: (path: string) => Thenable<void>;
+  /** 回执消息投递（生产接 webview.postMessage）——v0.3.0 saveImage/deleteImages 回执 */
+  reply?: (msg: PanelMessage) => Thenable<void>;
 }
 
 /**
@@ -78,6 +229,30 @@ export async function handleBridgeMessage(msg: PanelMessage, deps: BridgeMessage
       // 路径无法解析（危险协议或缺少基准目录）：仅弹提示，不打断面板与桥接流程
       deps.showWarning(`无法解析路径：${msg.path}`);
     }
+    return;
+  }
+  if (msg.type === 'bridgeSaveImage') {
+    // 图片缓存落盘：白名单校验 + 路径安全由 saveImageToCwd 保证；回执 success/路径给 iframe
+    // cwd 兜底：客户端通常不传会话 cwd（DSH 无轻量接口可取），回退到工作区根目录（=dsh 会话 cwd 的常用值）
+    const r = await saveImageToCwd(
+      { writeFile: deps.writeFile ?? (async () => {}), rmFile: deps.rmFile ?? (async () => {}) },
+      { cwd: msg.sessionCwd ?? deps.workspaceRoot, name: msg.name, dataB64: msg.dataB64 },
+    );
+    await deps.reply?.({
+      type: 'bridgeSaveImageAck',
+      requestId: msg.requestId,
+      ok: r.ok,
+      ...(r.path === undefined ? {} : { path: r.path }),
+    });
+    return;
+  }
+  if (msg.type === 'bridgeDeleteImages') {
+    // 会话结束清理：只删除注册表中的本扩展缓存文件
+    const r = await deleteImageFiles(
+      { writeFile: deps.writeFile ?? (async () => {}), rmFile: deps.rmFile ?? (async () => {}) },
+      { paths: msg.paths },
+    );
+    await deps.reply?.({ type: 'bridgeDeleteImagesAck', requestId: msg.requestId, ok: r.ok });
     return;
   }
 }

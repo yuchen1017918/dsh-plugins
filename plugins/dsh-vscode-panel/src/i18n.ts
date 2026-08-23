@@ -11,6 +11,8 @@ const messages = {
     'panel.reconnect': 'Reconnect',
     'panel.retry': 'Retry',
     'panel.openExternal': 'Open in Browser',
+    'panel.remoteDisabled': 'SSH Remote support is disabled. Enable "dsh.remote.enabled" in settings, then reload the window.',
+    'panel.openSettings': 'Open Settings',
     'panel.restart': 'Restart Service',
     'panel.stop': 'Stop Service',
     'panel.copyUrl': 'Copy URL',
@@ -18,6 +20,8 @@ const messages = {
     // 错误原因（error 字段存的 i18n 键）
     'err.portOccupied': 'Port {port} is occupied by another program. Change dsh.port in settings, then retry.',
     'err.dshNotFound': 'The dsh command was not found. Install DeepSeek Harness first.',
+    'err.nodeNotFound': 'Node.js (node.exe) was not found in PATH. Install Node.js or add it to PATH, then restart VS Code.',
+    'err.spawnEinval': 'Failed to start dsh: invalid spawn parameters (working directory: {cwd}). Try opening a local folder, or set dsh.executablePath in settings.',
     'err.startTimeout': 'Service did not become ready within {seconds}s. See the DSH log for details.',
     'err.startCrashed': 'The DSH service exited unexpectedly. See the DSH log for details.',
     'err.notRunning': 'DSH service is not running and auto-start is disabled.',
@@ -36,6 +40,10 @@ const messages = {
     'info.urlCopied': 'URL copied: {url}',
     'info.notReady': 'DSH service is not ready yet.',
     'info.stopped': 'DSH service stopped.',
+    'msg.portFallback':
+      'Port {port} is occupied by another program. Temporarily using port {fallback} for this session (your dsh.port setting is unchanged).',
+    'msg.logsCopied': 'DSH logs copied to the clipboard. Paste them into your bug report.',
+    'msg.imageCacheCleaned': 'Cleaned up {count} image-fallback temp file(s) from the workspace.',
     // 桥接状态与警告
     'bridge.warnDegraded':
       'DSH bridge is not active. These features are unavailable: 1) click links to open in browser 2) click file paths to open in VS Code. You can retry installing the bridge or silence this warning.',
@@ -51,12 +59,16 @@ const messages = {
     'panel.reconnect': '重新连接',
     'panel.retry': '重试',
     'panel.openExternal': '在浏览器中打开',
+    'panel.remoteDisabled': 'SSH Remote 支持未开启。请在设置中开启 "dsh.remote.enabled" 后重载窗口。',
+    'panel.openSettings': '打开设置',
     'panel.restart': '重启服务',
     'panel.stop': '停止服务',
     'panel.copyUrl': '复制网址',
     'panel.showLogs': '查看日志',
     'err.portOccupied': '端口 {port} 被其他程序占用。请在设置中修改 dsh.port 后重试。',
     'err.dshNotFound': '未找到 dsh 命令，请先安装 DeepSeek Harness。',
+    'err.nodeNotFound': 'PATH 中未找到 Node.js（node.exe）。请安装 Node.js 或将其加入 PATH 后重启 VS Code。',
+    'err.spawnEinval': 'dsh 启动失败：启动参数无效（工作目录：{cwd}）。请改用本地路径打开项目，或在设置中指定 dsh.executablePath。',
     'err.startTimeout': '服务在 {seconds} 秒内未就绪，详见 DSH 日志。',
     'err.startCrashed': 'DSH 服务异常退出，详见 DSH 日志。',
     'err.notRunning': 'DSH 服务未运行，且已关闭自动启动。',
@@ -72,6 +84,10 @@ const messages = {
     'info.urlCopied': '已复制网址：{url}',
     'info.notReady': 'DSH 服务尚未就绪。',
     'info.stopped': 'DSH 服务已停止。',
+    'msg.portFallback':
+      '端口 {port} 被其他程序占用，本次会话临时改用端口 {fallback}（dsh.port 设置未更改，重启 VS Code 后恢复）。',
+    'msg.logsCopied': 'DSH 日志已复制到剪贴板，请粘贴到问题报告中。',
+    'msg.imageCacheCleaned': '已清理 {count} 张图片降级临时缓存。',
     'bridge.warnDegraded':
       'DSH 桥接未生效，以下功能不可用：①点击链接跳转浏览器 ②点击文件路径在 VS Code 打开。可重试安装桥接，或不再显示本警告。',
     'bridge.retryNow': '重试安装',
