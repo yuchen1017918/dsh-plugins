@@ -5,7 +5,7 @@
 ### *让 Coding 任务按计划在全新 Agent Session 中运行，并随时管理定时任务。*
 
 [![DeepSeek Harness](https://img.shields.io/badge/DeepSeek%20Harness-plugin-4D6BFE)](https://github.com/deepseek-ai)
-[![Version](https://img.shields.io/badge/version-0.1.5-4D6BFE)](package.json)
+[![Version](https://img.shields.io/badge/version-0.1.7-4D6BFE)](package.json)
 [![Node.js](https://img.shields.io/badge/Node.js-22.19%2B-4D6BFE)](package.json)
 [![License: MIT](https://img.shields.io/badge/license-MIT-4D6BFE)](LICENSE)
 [![GitHub stars](https://img.shields.io/github/stars/titanwings/dsh-automation?style=social)](https://github.com/titanwings/dsh-automation/stargazers)
@@ -69,7 +69,7 @@ DSH Core Schedule 适合当前对话里的 reminder，例如“十分钟后回�
 
 ### 🕹️ 一个控制面，两种入口
 
-- **DSH Web：**使用对话里的**自动化** Tab 创建规则、暂停或恢复、立即运行、删除，并检查最近运行。
+- **DSH Web：**从侧栏或对话里的**自动化** Tab 打开控制面，创建规则、暂停或恢复、立即运行、删除，并检查最近运行。在空白的新建对话页里，侧栏入口会明确提示先开始对话，不再静默失效。
 - **任意符合条件的 root Agent：**直接用自然语言提出要求。六个 scoped tools 让 Agent 只能管理自己准确工作区内的 automation。
 
 不需要再维护一个独立 bot、daemon UI 或第三方 scheduler。
@@ -80,13 +80,19 @@ DSH Core Schedule 适合当前对话里的 reminder，例如“十分钟后回�
 
 ![创建自动化：设置计划、时区与权限边界](docs/02-create-zh.png)
 
+### 🧠 每条自动化独立选择模型
+
+Web 表单既可以跟随运行时的全局模型，也可以固定一组 provider/model。固定模型时，可以使用该模型自己的默认推理程度，或选择这个模型实际公布的 opaque effort 值。规则卡片会显示保存的目标，每次 run 的不可变快照也会保留同一目标。
+
+Agent tools 暴露相同字段。创建时完全省略模型字段，会兼容旧行为并捕获创建 Session 的完整选择；把 `provider` 和 `model` 显式设为 `null`，则在每次运行时读取当时的全局选择。更新时，省略表示保持不变，`null` 表示清除固定值；换模型但不指定 effort 时，会回到新模型的默认值。
+
 ### 🧼 每次都有干净的执行边界
 
 每个真正 dispatch 的 occurrence 都会获得：
 
 - 一个新的 Session ID 和 fresh root Agent；
 - 保存的 prompt，而不是来源对话的历史；
-- 创建时捕获的 workspace、cwd、Agent preset、model target 与 permission preset；
+- 创建时捕获的 workspace、cwd、Agent preset 与 permission preset，以及一份持久 model target：它可以跟随运行时全局选择，也可以固定模型和可选的推理程度；
 - 明确的 `automation` message source，包含 automation ID、run ID 与 scheduled time；
 - 从真实 DSH turn end 派生的最终结果，而不是把“消息已经送达”误报成成功。
 
@@ -98,6 +104,8 @@ Run 会经历 `queued`、`running`，最终进入 `succeeded`、`failed`、`skip
 
 修改 definition 会递增 revision，因此每条保留的 run 仍能说明自己执行了什么。删除 definition 不会立刻抹掉这些 run records。Retention 只会清理最旧的 terminal records；queued/running 永远不会被裁掉。
 
+在 Cordis plugin config 中设置 `archiveRunSessions: true` 后，成功、失败、取消等 terminal run Session 会从 DSH 普通会话列表归档，但不会删除 Session Log。Automation 运行历史仍保留 Session ID、summary 和 error，作为可审计的收件箱。当前 Harness 尚未提供 unarchive API，因此已归档结果只显示归档状态，不提供一个无法工作的 Session 打开按钮。默认值为 `false`，会保留普通 Session 导航。
+
 ---
 
 <a id="安装"></a>
@@ -107,7 +115,7 @@ Run 会经历 `queued`、`running`，最终进入 `succeeded`、`failed`、`skip
 把 GitHub bundle 安装进 DSH Web profile，然后重启 `dsh web`：
 
 ```bash
-dsh plugin --profile web add github:titanwings/dsh-automation#v0.1.5
+dsh plugin --profile web add github:titanwings/dsh-automation#v0.1.7
 ```
 
 版本 tag 可以保证可重复部署；使用已经审阅的 commit SHA 也可以。如果你从 DSH 源码目录运行，请用 `pnpm dsh` 代替 `dsh`。
@@ -143,8 +151,8 @@ pnpm dsh plugin --profile web add /absolute/path/to/dsh-automation
 ### 🖥️ 从 DSH Web
 
 1. 打开一个已经连接目标 workspace 的 Session。
-2. 在 Chat 和 Trajectory 旁选择**自动化**。
-3. 填写可以独立理解的任务、schedule、IANA timezone 和 permission boundary。
+2. 从侧栏打开**自动化**，或在 Chat 和 Trajectory 旁选择它。如果新建对话页仍是空白状态，请先开始对话。
+3. 填写可以独立理解的任务、schedule、IANA timezone、model target 和 permission boundary。
 4. 正式依赖定时运行前，先点一次**立即运行**，检查结果 Session 和 run record。
 
 ### 💬 让 Agent 设置
@@ -159,9 +167,9 @@ pnpm dsh plugin --profile web add /absolute/path/to/dsh-automation
 
 | Tool | 用途 |
 | --- | --- |
-| `automation_create` | 创建绑定当前 workspace 的 standalone rule。 |
+| `automation_create` | 创建绑定当前 workspace 的 standalone rule，并可固定模型和推理程度。 |
 | `automation_list` | 读取规则、下次 occurrence 和最近历史。 |
-| `automation_update` | 修改名称、prompt、cadence、permission 或 active/paused 状态。 |
+| `automation_update` | 修改名称、prompt、cadence、model target、permission 或 active/paused 状态。 |
 | `automation_run_now` | 使用相同边界排队一次 manual occurrence。 |
 | `automation_runs` | 读取有限数量的 run history、error、summary 与 Session ID。 |
 | `automation_delete` | 删除 definition，同时保留 durable run records。 |
@@ -219,6 +227,7 @@ pnpm dsh plugin --profile web add /absolute/path/to/dsh-automation
 | Host 延迟重启 | 在 grace window 内（默认 15 分钟）最多 catch up 最新一次，不会把旧任务重放成写入 backlog。 |
 | Run timeout | 默认 60 分钟后取消 Agent，并把 run 记录为失败。 |
 | Host crash | 重启恢复时，持久化的 `queued`/`running` 会变成 `failed(host_interrupted)`，不会偷偷重新执行。 |
+| 会话列表 | 启用 `archiveRunSessions` 后，terminal run record 持久化完成才会耐久归档结果 Session；启动恢复会为中断后的 terminal record 重试归档，归档失败不会改变 run 结果。 |
 | Retry | 只能手动点**立即运行**；没有可能重复副作用的自动重试。 |
 
 确定性的 occurrence key 会阻止 scheduler 对同一条已记录 occurrence dispatch 两次。这是 **at-most-once dispatch policy**，不是“外部副作用 exactly once”的承诺。
@@ -267,6 +276,7 @@ Cordis dispose 会停止 clock、取消插件拥有的 live handle、移除 tool
 | `runTimeoutMinutes` | `60` | 一次 fresh Agent run 的最大 wall-clock 时间。 |
 | `misfireGraceMinutes` | `15` | Host 停机后，最新到期 occurrence 允许 catch up 的最大延迟。 |
 | `historyLimit` | `200` | 每条 automation 持久保留的 terminal runs；active records 始终保留。 |
+| `archiveRunSessions` | `false` | 可选地从普通会话列表归档 terminal run Session，同时保留日志和 Automation 结果元数据；当前 Harness 无法直接重新打开已归档 Session。 |
 
 需要不同数值时，请修改 deployment profile 中的 plugin row。提高 concurrency 或 timeout 会扩大无人值守工作量，应把它当成 policy decision，而不是纯性能参数。
 

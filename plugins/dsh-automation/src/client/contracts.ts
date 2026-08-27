@@ -1,5 +1,8 @@
-import type { AutomationClientState, AutomationRuntime } from './runtime.js'
+import type { ComponentType } from 'react'
 import type { AutomationLocaleKey } from './locales.js'
+import type { AutomationTab } from './navigation.js'
+import type { ModelCatalog, RpcResult } from './protocol.js'
+import type { AutomationClientState, AutomationRuntime } from './runtime.js'
 
 export type Translate = (key: AutomationLocaleKey, params?: Record<string, unknown>) => string
 
@@ -13,24 +16,37 @@ export interface AutomationViewProps {
   readonly useAutomationState: SelectorHook<AutomationClientState>
   readonly refresh: AutomationRuntime['refresh']
   readonly createAutomation: AutomationRuntime['createAutomation']
+  readonly updateAutomation: AutomationRuntime['updateAutomation']
   readonly mutateAutomation: AutomationRuntime['mutateAutomation']
   readonly runNow: AutomationRuntime['runNow']
   readonly markRunRead: AutomationRuntime['markRunRead']
+  readonly loadModelCatalog: () => Promise<ModelCatalog>
   readonly openSession: (runId: string, sessionId: string) => Promise<void>
+}
+
+export interface AutomationSidebarActionProps {
+  readonly wide: boolean
+  readonly t: Translate
+  readonly automationTabs: () => Iterable<AutomationTab>
 }
 
 export interface ClientRpc {
   call(channel: string, endpoint: string, payload: unknown, signal?: AbortSignal): Promise<unknown>
 }
 
+export interface ClientLlmApi {
+  models(payload: Record<string, never>): Promise<{ readonly result: RpcResult<ModelCatalog> }>
+}
+
 export interface ClientContext {
   effect(factory: () => void | (() => void), label?: string): void
-  connection: { readonly rpc: ClientRpc }
+  connection: {
+    readonly rpc: ClientRpc
+    readonly api: { readonly llm: ClientLlmApi }
+  }
   sessions: {
-    readonly current?: string
     refresh(): Promise<void>
     open(sessionId: string): void
-    create?(opts?: { workspaceId?: string; cwd?: string; sessionId?: string }): Promise<string>
   }
   locale: {
     register(
@@ -38,13 +54,44 @@ export interface ClientContext {
       dictionaries: { readonly zh: Record<string, string>; readonly en: Record<string, string> },
     ): () => void
     bind(namespace: string): Translate
-    subscribe?(listener: () => void): () => void
   }
-  workspaces?: {
-    readonly recentWorkspaceId?: string
-    list?: {
-      subscribe(listener: () => void): () => void
-      getSnapshot(): { readonly items: readonly { readonly workspaceId: string; readonly path: string }[] }
-    }
+  slots: {
+    inject(
+      name: 'conversation.view' | 'sidebar.footer.action',
+      register: () => void | (() => void),
+    ): void
+    register(
+      options: {
+        readonly name: 'conversation.view'
+        readonly id: string
+        readonly order: number
+        readonly locale: string
+        readonly label: () => string
+        readonly inject: (sessionId: string) => {
+          readonly hooks: { readonly automationState: AutomationRuntime['source'] }
+          readonly refresh: AutomationRuntime['refresh']
+          readonly createAutomation: AutomationRuntime['createAutomation']
+          readonly updateAutomation: AutomationRuntime['updateAutomation']
+          readonly mutateAutomation: AutomationRuntime['mutateAutomation']
+          readonly runNow: AutomationRuntime['runNow']
+          readonly markRunRead: AutomationRuntime['markRunRead']
+          readonly loadModelCatalog: () => Promise<ModelCatalog>
+          readonly openSession: (runId: string, sessionId: string) => Promise<void>
+        }
+      },
+      component: ComponentType<AutomationViewProps>,
+    ): () => void
+    register(
+      options: {
+        readonly name: 'sidebar.footer.action'
+        readonly id: string
+        readonly order: number
+        readonly locale: string
+        readonly inject: () => {
+          readonly automationTabs: () => Iterable<AutomationTab>
+        }
+      },
+      component: ComponentType<AutomationSidebarActionProps>,
+    ): () => void
   }
 }

@@ -1,35 +1,58 @@
-import { AutomationPanelController } from './workspace-controller.js'
-import { mountAutomationPanel } from './sidebar-panel.js'
-import { mountAutomationSidebarEntry } from './sidebar-entry.js'
+import { AutomationView } from './AutomationView.js'
+import { AutomationSidebarAction } from './AutomationSidebarAction.js'
 import type { ClientContext } from './contracts.js'
 import { en, NS, zh } from './locales.js'
-import { createAutomationRuntime } from './runtime.js'
+import { createAutomationRuntime, loadModelCatalog } from './runtime.js'
 import { installStyles } from './styles.js'
 
 export const name = 'dsh-automation-client'
-export const inject = ['locale', 'connection', 'sessions', 'workspaces']
+export const inject = ['slots', 'locale', 'connection', 'sessions']
 
-/**
- * Mount the Automations workbench as a sidebar panel: a "Scheduled tasks"
- * entry under the New Session row (community panel convention, aligned with
- * the Task Board / SSH / Memory System entries) that toggles the panel in
- * the conversation column. The old in-conversation view tab is retired.
- */
+/** Register one native Automations tab into DSH's session-scoped view ring. */
 export function apply(ctx: ClientContext): void {
   ctx.effect(() => installStyles(), 'dsh-automation: styles')
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-automation: locale')
   const t = ctx.locale.bind(NS)
-  const subscribeLocale = typeof ctx.locale.subscribe === 'function'
-    ? (listener: () => void) => (ctx.locale.subscribe as (l: () => void) => () => void)(listener)
-    : undefined
-  const controller = new AutomationPanelController()
-  const createRuntime = (scope: { sessionId?: string; workspaceId?: string }) => createAutomationRuntime(ctx.connection.rpc, scope)
-  ctx.effect(
-    () => mountAutomationSidebarEntry(controller, t, subscribeLocale),
-    'dsh-automation: sidebar entry',
-  )
-  ctx.effect(
-    () => mountAutomationPanel(controller, ctx, t, createRuntime),
-    'dsh-automation: sidebar panel',
-  )
+  const readModelCatalog = () => loadModelCatalog(ctx.connection.api.llm)
+  // Inject factories can run more than once while React reconciles. Keep one
+  // observable identity per session for the lifetime of this plugin fiber.
+  const runtimes = new Map<string, ReturnType<typeof createAutomationRuntime>>()
+  ctx.effect(() => () => { runtimes.clear() }, 'dsh-automation: session runtimes')
+  ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
+    name: 'sidebar.footer.action',
+    id: 'automation',
+    order: 40,
+    locale: NS,
+    inject: () => ({
+      automationTabs: () => document.querySelectorAll<HTMLElement>('[role="tab"]'),
+    }),
+  }, AutomationSidebarAction))
+  ctx.slots.inject('conversation.view', () => ctx.slots.register({
+    name: 'conversation.view',
+    id: 'automation',
+    order: 40,
+    locale: NS,
+    label: () => t('tab'),
+    inject: (sessionId) => {
+      let runtime = runtimes.get(sessionId)
+      if (runtime === undefined) {
+        runtime = createAutomationRuntime(ctx.connection.rpc, sessionId)
+        runtimes.set(sessionId, runtime)
+      }
+      return {
+        hooks: { automationState: runtime.source },
+        refresh: runtime.refresh,
+        createAutomation: runtime.createAutomation,
+        updateAutomation: runtime.updateAutomation,
+        mutateAutomation: runtime.mutateAutomation,
+        runNow: runtime.runNow,
+        markRunRead: runtime.markRunRead,
+        loadModelCatalog: readModelCatalog,
+        openSession: (runId, runSessionId) => runtime!.openRunSession(runId, async () => {
+          await ctx.sessions.refresh()
+          ctx.sessions.open(runSessionId)
+        }),
+      }
+    },
+  }, AutomationView))
 }

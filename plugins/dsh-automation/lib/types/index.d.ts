@@ -7,6 +7,7 @@ export interface Config {
     readonly runTimeoutMinutes?: number;
     readonly misfireGraceMinutes?: number;
     readonly historyLimit?: number;
+    readonly archiveRunSessions?: boolean;
     readonly delivery?: {
         readonly target: string;
         readonly maxDigestChars: number;

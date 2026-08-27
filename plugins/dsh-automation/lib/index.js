@@ -22,9 +22,40 @@ function string(value, label) {
 function optionalString(value, label) {
   return value === void 0 ? void 0 : string(value, label);
 }
+function optionalNullableString(value, label) {
+  if (value === void 0 || value === null) return value;
+  return string(value, label);
+}
+function modelFields(input, create) {
+  const provider = optionalNullableString(input.provider, "input.provider");
+  const model = optionalNullableString(input.model, "input.model");
+  const reasoningEffort = optionalNullableString(input.reasoningEffort, "input.reasoningEffort");
+  const providerSpecified = provider !== void 0;
+  const modelSpecified = model !== void 0;
+  if (providerSpecified !== modelSpecified) throw new Error("input.provider and input.model must be provided together");
+  if (providerSpecified && provider === null !== (model === null)) {
+    throw new Error("input.provider and input.model must both be strings or both be null");
+  }
+  if (reasoningEffort !== void 0 && reasoningEffort !== null && providerSpecified && provider === null) {
+    throw new Error("input.reasoningEffort requires a pinned provider and model");
+  }
+  if (create && reasoningEffort !== void 0 && !providerSpecified) {
+    throw new Error("input.reasoningEffort requires an explicit provider and model");
+  }
+  return {
+    ...provider === void 0 ? {} : { provider },
+    ...model === void 0 ? {} : { model },
+    ...reasoningEffort === void 0 ? {} : { reasoningEffort }
+  };
+}
 function integer(value, label) {
   if (typeof value !== "number" || !Number.isSafeInteger(value)) throw new Error(`${label} must be an integer`);
   return value;
+}
+function positiveInteger(value, label) {
+  const result = integer(value, label);
+  if (result < 1) throw new Error(`${label} must be a positive integer`);
+  return result;
 }
 function toDomainSchedule(raw, timeZone2) {
   const schedule = record(raw, "schedule");
@@ -72,7 +103,7 @@ function errorResult(error51, aborted2 = false) {
     };
   }
   const message = error51 instanceof Error ? error51.message : String(error51);
-  const badRequest = /must|required|unknown automation|another workspace|scheduled in the future|already has a queued or running run|not registered|requires a live source session|has no workspace|request was cancelled/.test(message);
+  const badRequest = /must|required|unknown automation|another workspace|scheduled in the future|already has a queued or running run|not registered|requires a live source session|requires an explicit provider|requires a pinned provider|has no workspace|request was cancelled|changed since it was opened/.test(message);
   return {
     ok: false,
     error: {
@@ -113,6 +144,9 @@ async function snapshotValue(service, payload, signal) {
       // Kept for wire compatibility; the Client localizes the structured schedule.
       scheduleSummary: definition.rrule,
       timeZone: definition.timeZone,
+      provider: definition.provider,
+      model: definition.model,
+      reasoningEffort: definition.reasoningEffort,
       permission: definition.permissionPreset,
       ...definition.nextRunAt === null ? {} : { nextRunAt: definition.nextRunAt },
       ...definition.lastRun === null ? {} : {
@@ -132,6 +166,7 @@ async function snapshotValue(service, payload, signal) {
       ...run.startedAt === null ? {} : { startedAt: run.startedAt },
       ...run.finishedAt === null ? {} : { finishedAt: run.finishedAt },
       ...run.sessionId === null ? {} : { sessionId: run.sessionId },
+      sessionArchived: run.sessionArchived,
       ...run.summary === null ? {} : { summary: run.summary },
       ...run.error === null ? {} : { error: run.error.message },
       unread: run.unread
@@ -150,6 +185,7 @@ function registerAutomationRpc(ctx, service) {
         case "create": {
           const input = record(payload.input, "input");
           const timeZone2 = string(input.timeZone, "input.timeZone");
+          const target = modelFields(input, true);
           const permission = input.permission === void 0 ? "read-only" : string(input.permission, "input.permission");
           if (permission !== "read-only" && permission !== "workspace-write") {
             throw new Error("input.permission must be read-only or workspace-write");
@@ -158,9 +194,35 @@ function registerAutomationRpc(ctx, service) {
             name: string(input.name, "input.name"),
             prompt: string(input.prompt, "input.prompt"),
             schedule: toDomainSchedule(input.schedule, timeZone2),
+            ...target,
             permissionPreset: permission
           }, signal);
           return { ok: true, value: { id: value.id, revision: value.revision } };
+        }
+        case "update": {
+          const id = string(payload.automationId, "automationId");
+          const input = record(payload.input, "input");
+          const value = {
+            expectedRevision: positiveInteger(payload.expectedRevision, "expectedRevision")
+          };
+          if (input.name !== void 0) value.name = string(input.name, "input.name");
+          if (input.prompt !== void 0) value.prompt = string(input.prompt, "input.prompt");
+          Object.assign(value, modelFields(input, false));
+          if (input.schedule !== void 0) {
+            const timeZone2 = string(input.timeZone, "input.timeZone");
+            value.schedule = toDomainSchedule(input.schedule, timeZone2);
+          } else if (input.timeZone !== void 0) {
+            throw new Error("input.timeZone requires input.schedule");
+          }
+          if (input.permission !== void 0) {
+            const permission = string(input.permission, "input.permission");
+            if (permission !== "read-only" && permission !== "workspace-write") {
+              throw new Error("input.permission must be read-only or workspace-write");
+            }
+            value.permissionPreset = permission;
+          }
+          const updated = await service.update(scopeOf(payload), id, value, signal);
+          return { ok: true, value: { id: updated.id, revision: updated.revision } };
         }
         case "mutate": {
           const id = string(payload.automationId, "automationId");
@@ -21399,6 +21461,7 @@ var farFutureIso = "9999-12-31T23:59:59.999Z";
 
 // src/domain.ts
 var nonBlank = external_exports.string().trim().min(1);
+var opaqueNonBlank = external_exports.string().refine((value) => value.trim() !== "", "must not be blank");
 var instant = external_exports.string().datetime({ offset: true });
 var timeZone = nonBlank;
 var weekday = external_exports.enum(["MO", "TU", "WE", "TH", "FR", "SA", "SU"]);
@@ -21415,14 +21478,34 @@ var automationScheduleSchema = external_exports.discriminatedUnion("kind", [
 ]);
 var permissionPreset = external_exports.enum(["read-only", "workspace-write"]);
 var creator = external_exports.object({ kind: external_exports.enum(["agent", "web"]), sessionId: nonBlank });
+var modelTarget = {
+  provider: opaqueNonBlank.nullable().default(null),
+  model: opaqueNonBlank.nullable().default(null),
+  reasoningEffort: opaqueNonBlank.nullable().default(null)
+};
+function validateModelTarget(value, ctx) {
+  if (value.provider === null !== (value.model === null)) {
+    ctx.addIssue({
+      code: "custom",
+      message: "provider and model must both be set or both be null",
+      path: value.provider === null ? ["provider"] : ["model"]
+    });
+  }
+  if (value.reasoningEffort !== null && (value.provider === null || value.model === null)) {
+    ctx.addIssue({
+      code: "custom",
+      message: "reasoningEffort requires a pinned provider and model",
+      path: ["reasoningEffort"]
+    });
+  }
+}
 var targetSnapshot = external_exports.object({
   workspaceId: nonBlank,
   cwd: nonBlank,
   agentPreset: nonBlank,
-  provider: external_exports.string().nullable(),
-  model: external_exports.string().nullable(),
+  ...modelTarget,
   permissionPreset
-});
+}).superRefine(validateModelTarget);
 var automationDefinitionSchema = external_exports.object({
   version: external_exports.literal(1),
   id: nonBlank,
@@ -21436,8 +21519,7 @@ var automationDefinitionSchema = external_exports.object({
   workspaceId: nonBlank,
   cwd: nonBlank,
   agentPreset: nonBlank,
-  provider: external_exports.string().nullable(),
-  model: external_exports.string().nullable(),
+  ...modelTarget,
   permissionPreset,
   createdBy: creator,
   createdAt: instant,
@@ -21450,6 +21532,7 @@ var automationDefinitionSchema = external_exports.object({
     if (value.rrule !== scheduleToRRule(value.schedule)) {
       ctx.addIssue({ code: "custom", message: "rrule must be derived from schedule", path: ["rrule"] });
     }
+    validateModelTarget(value, ctx);
   } catch (error51) {
     ctx.addIssue({ code: "custom", message: String(error51), path: ["schedule"] });
   }
@@ -21498,6 +21581,7 @@ function createDefinition(input) {
     agentPreset: requireNonBlank(input.agentPreset, "agentPreset"),
     provider: input.provider ?? null,
     model: input.model ?? null,
+    reasoningEffort: input.reasoningEffort ?? null,
     permissionPreset: input.permissionPreset ?? "read-only",
     createdBy: input.createdBy,
     createdAt: now2,
@@ -21505,21 +21589,29 @@ function createDefinition(input) {
   });
 }
 function updateDefinition(current, input) {
-  automationDefinitionSchema.parse(current);
-  const schedule = normalizeSchedule(input.schedule ?? current.schedule);
+  const validated = automationDefinitionSchema.parse(current);
+  const providerChanged = input.provider !== void 0;
+  const modelChanged = input.model !== void 0;
+  if (providerChanged !== modelChanged) throw new Error("provider and model must be updated together");
+  const provider = providerChanged ? input.provider : validated.provider;
+  const model = modelChanged ? input.model : validated.model;
+  const routeChanged = provider !== validated.provider || model !== validated.model;
+  const reasoningEffort = input.reasoningEffort === void 0 ? routeChanged ? null : validated.reasoningEffort : input.reasoningEffort;
+  const schedule = normalizeSchedule(input.schedule ?? validated.schedule);
   return automationDefinitionSchema.parse({
-    ...current,
-    revision: current.revision + 1,
-    name: input.name === void 0 ? current.name : requireNonBlank(input.name, "name"),
-    prompt: input.prompt === void 0 ? current.prompt : requireNonBlank(input.prompt, "prompt"),
-    status: input.status ?? current.status,
+    ...validated,
+    revision: validated.revision + 1,
+    name: input.name === void 0 ? validated.name : requireNonBlank(input.name, "name"),
+    prompt: input.prompt === void 0 ? validated.prompt : requireNonBlank(input.prompt, "prompt"),
+    status: input.status ?? validated.status,
     schedule,
     rrule: scheduleToRRule(schedule),
     timeZone: schedule.timeZone,
-    agentPreset: input.agentPreset === void 0 ? current.agentPreset : requireNonBlank(input.agentPreset, "agentPreset"),
-    provider: input.provider === void 0 ? current.provider : input.provider,
-    model: input.model === void 0 ? current.model : input.model,
-    permissionPreset: input.permissionPreset ?? current.permissionPreset,
+    agentPreset: input.agentPreset === void 0 ? validated.agentPreset : requireNonBlank(input.agentPreset, "agentPreset"),
+    provider,
+    model,
+    reasoningEffort,
+    permissionPreset: input.permissionPreset ?? validated.permissionPreset,
     updatedAt: parseInstant2(input.now, "now")
   });
 }
@@ -21528,7 +21620,7 @@ function deleteDefinition(current) {
   return { id: current.id, preserveRunHistory: true };
 }
 function occurrenceKey(automationId, definitionRevision, scheduledFor) {
-  return `${requireNonBlank(automationId, "automationId")}:${positiveInteger(definitionRevision, "definitionRevision")}:${parseInstant2(scheduledFor, "scheduledFor")}`;
+  return `${requireNonBlank(automationId, "automationId")}:${positiveInteger2(definitionRevision, "definitionRevision")}:${parseInstant2(scheduledFor, "scheduledFor")}`;
 }
 function runIdForOccurrence(key) {
   return `run_${createHash("sha256").update(requireNonBlank(key, "occurrenceKey")).digest("hex").slice(0, 32)}`;
@@ -21562,6 +21654,7 @@ function queuedRun(definition, scheduledFor, trigger, key, id) {
       agentPreset: definition.agentPreset,
       provider: definition.provider,
       model: definition.model,
+      reasoningEffort: definition.reasoningEffort,
       permissionPreset: definition.permissionPreset
     },
     sessionId: null,
@@ -21582,7 +21675,7 @@ function parseInstant2(value, field) {
   if (!result.success) throw new Error(`${field} must be an ISO-8601 instant with an explicit offset`);
   return new Date(result.data).toISOString();
 }
-function positiveInteger(value, field) {
+function positiveInteger2(value, field) {
   if (!Number.isInteger(value) || value < 1) throw new Error(`${field} must be a positive integer`);
   return value;
 }
@@ -21686,6 +21779,14 @@ function reasonError(reason) {
   }
   return { code: `turn_${String(reason.kind)}`, message: `The automation ended with ${String(reason.kind)}.` };
 }
+function modelSelectionForRun(target, fallback) {
+  if (target.provider === null || target.model === null) return fallback;
+  return {
+    provider: target.provider,
+    model: target.model,
+    ...target.reasoningEffort === null ? {} : { reasoningEffort: target.reasoningEffort }
+  };
+}
 async function executeAutomationRun(ctx, definition, run, config2) {
   if (config2.signal?.aborted === true) {
     return { status: "cancelled", error: { code: "cancelled", message: "The automation was cancelled before it started." } };
@@ -21699,7 +21800,7 @@ async function executeAutomationRun(ctx, definition, run, config2) {
     return { status: "failed", error: { code: "workspace_unavailable", message: "The target workspace directory is unavailable or changed." } };
   }
   const fallbackSelection = ctx.agentDefaultModel.currentSelection();
-  const selection = target.provider !== null && target.model !== null ? { provider: target.provider, model: target.model } : fallbackSelection;
+  const selection = modelSelectionForRun(target, fallbackSelection);
   const sessionId = SessionId(config2.sessionId);
   let handle;
   let timeout;
@@ -21844,6 +21945,7 @@ var AutomationService = class _AutomationService {
       service.definitions = domain2.table("definitions");
       service.runs = domain2.table("runs");
       await service.recoverInterruptedRuns();
+      await service.archiveTerminalRunSessions();
       await service.pruneAllHistory();
       return service;
     } catch (error51) {
@@ -21889,7 +21991,11 @@ var AutomationService = class _AutomationService {
       throwIfCancelled(signal);
       const definitions = [...this.definitions.entries()].map(([, definition]) => definition).filter((definition) => definition.workspaceId === resolved.workspace.id).sort((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt));
       const workspaceRuns = [...this.runs.entries()].map(([, run]) => run).filter((run) => run.targetSnapshot.workspaceId === resolved.workspace.id).sort(compareRuns);
-      const runs = workspaceRuns.slice(0, this.config.historyLimit);
+      const archivedSessionIds = new Set(this.ctx.workspaceRegistry.archivedSessionIds.map(String));
+      const runs = workspaceRuns.slice(0, this.config.historyLimit).map((run) => ({
+        ...run,
+        sessionArchived: run.sessionId !== null && archivedSessionIds.has(run.sessionId)
+      }));
       const generatedAt = toIso();
       return {
         generatedAt,
@@ -21911,9 +22017,23 @@ var AutomationService = class _AutomationService {
       if (request.schedule.kind === "once" && nextOccurrence(request.schedule, now2) === null) {
         throw new Error("A one-time automation must be scheduled in the future.");
       }
-      const loggedSelection = resolved.agent?.session.requestHeader()?.config;
-      const selection = loggedSelection ?? this.ctx.agentDefaultModel.currentSelection();
-      const agentPreset = resolved.agent === void 0 ? "standard" : this.ctx.agentPresets.composedPreset(resolved.agent.ctx) ?? resolved.agent.session.header.agentPreset ?? "standard";
+      const providerSpecified = request.provider !== void 0;
+      const modelSpecified = request.model !== void 0;
+      if (providerSpecified !== modelSpecified) throw new Error("provider and model must be provided together");
+      if (!providerSpecified && request.reasoningEffort !== void 0) {
+        throw new Error("reasoningEffort requires an explicit provider and model");
+      }
+      const inheritedSelection = resolved.agent.session.requestHeader()?.config ?? this.ctx.agentDefaultModel.currentSelection();
+      const selection = providerSpecified ? {
+        provider: request.provider,
+        model: request.model,
+        reasoningEffort: request.reasoningEffort ?? null
+      } : {
+        provider: inheritedSelection.provider,
+        model: inheritedSelection.model,
+        reasoningEffort: inheritedSelection.reasoningEffort ?? null
+      };
+      const agentPreset = this.ctx.agentPresets.composedPreset(resolved.agent.ctx) ?? resolved.agent.session.header.agentPreset ?? "standard";
       const value = createDefinition({
         id: `automation_${randomUUID2()}`,
         name: request.name,
@@ -21924,6 +22044,7 @@ var AutomationService = class _AutomationService {
         agentPreset,
         provider: selection.provider,
         model: selection.model,
+        reasoningEffort: selection.reasoningEffort,
         permissionPreset: request.permissionPreset ?? "read-only",
         createdBy: { kind: scope.creatorKind, ...scope.sessionId === void 0 ? {} : { sessionId: scope.sessionId } },
         now: now2
@@ -21939,7 +22060,10 @@ var AutomationService = class _AutomationService {
       const current = await this.ownedDefinition(scope, id);
       throwIfCancelled(signal);
       const now2 = toIso();
-      const { status, ...fields } = input;
+      const { status, expectedRevision, ...fields } = input;
+      if (expectedRevision !== void 0 && current.revision !== expectedRevision) {
+        throw new Error("The automation changed since it was opened. Close and reopen the editor before saving again.");
+      }
       if (fields.schedule?.kind === "once" && nextOccurrence(fields.schedule, now2) === null) {
         throw new Error("A one-time automation must be scheduled in the future.");
       }
@@ -22097,13 +22221,15 @@ var AutomationService = class _AutomationService {
       try {
         const current = this.runs.get(run.id);
         if (current !== void 0 && (current.status === "queued" || current.status === "running")) {
-          await this.runs.put(run.id, {
+          const failed = {
             ...current,
             status: "failed",
             finishedAt: toIso(),
             error: { code: "persistence_error", message: "The run could not persist its execution state." },
             unread: true
-          });
+          };
+          await this.runs.put(run.id, failed);
+          await this.archiveRunSession(failed);
           await this.pruneWorkspaceHistory(current.targetSnapshot.workspaceId);
         }
       } catch (recordError) {
@@ -22137,7 +22263,7 @@ var AutomationService = class _AutomationService {
       signal
     });
     const finishedAt = toIso();
-    await this.runs.put(run.id, {
+    const completed = {
       ...running,
       status: completion.status,
       sessionId: completion.sessionId ?? null,
@@ -22145,7 +22271,9 @@ var AutomationService = class _AutomationService {
       summary: completion.summary ?? null,
       error: completion.error ?? null,
       unread: true
-    });
+    };
+    await this.runs.put(run.id, completed);
+    await this.archiveRunSession(completed);
     await this.pruneWorkspaceHistory(run.targetSnapshot.workspaceId);
     await deliverRunOutcome(this.ctx, this.config.delivery, run, completion).catch((error51) => {
       this.ctx.logger.warn(`dsh-automation: delivery hook failed: ${error51 instanceof Error ? error51.message : String(error51)}`);
@@ -22210,6 +22338,19 @@ var AutomationService = class _AutomationService {
       });
     }
   }
+  /** Archive terminal run Sessions without changing their durable run result. */
+  async archiveRunSession(run) {
+    if (!this.config.archiveRunSessions || run.sessionId === null || run.status === "queued" || run.status === "running") return;
+    try {
+      await this.ctx.workspaceRegistry.archiveSession(SessionId2(run.sessionId));
+    } catch (error51) {
+      this.ctx.logger.warn(`dsh-automation: could not archive Session '${run.sessionId}': ${asMessage(error51)}`);
+    }
+  }
+  /** Retry terminal Session archival on startup before bounded run pruning. */
+  async archiveTerminalRunSessions() {
+    for (const [, run] of this.runs.entries()) await this.archiveRunSession(run);
+  }
   /** Keep every active record plus the configured newest terminal records per automation. */
   async pruneWorkspaceHistory(workspaceId) {
     const terminalByAutomation = /* @__PURE__ */ new Map();
@@ -22235,6 +22376,7 @@ var AutomationService = class _AutomationService {
 import { defineTool } from "@deepseek-ai/dsh-tools";
 var WEEKDAYS2 = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
 var SCHEDULE_FIELDS = ["time_zone", "at", "every_minutes", "time", "weekdays"];
+var NULLABLE_STRING = { oneOf: [{ type: "string" }, { type: "null" }] };
 function render(_args, value) {
   return [{ type: "text", text: JSON.stringify(value) }];
 }
@@ -22260,6 +22402,20 @@ function validateScheduleSelector(args) {
   if (missing.length > 0) throw new Error(`${args.kind} schedule requires ${missing.join(", ")}`);
   const unrelated = presentFields.filter((field) => !allowed.has(field));
   if (unrelated.length > 0) throw new Error(`${args.kind} schedule does not accept ${unrelated.join(", ")}`);
+}
+function validateModelSelector(args, create) {
+  const providerSpecified = args.provider !== void 0;
+  const modelSpecified = args.model !== void 0;
+  if (providerSpecified !== modelSpecified) throw new Error("provider and model must be provided together");
+  if (providerSpecified && args.provider === null !== (args.model === null)) {
+    throw new Error("provider and model must both be strings or both be null");
+  }
+  if (args.reasoning_effort !== void 0 && args.reasoning_effort !== null && providerSpecified && args.provider === null) {
+    throw new Error("reasoning_effort requires a pinned provider and model");
+  }
+  if (create && args.reasoning_effort !== void 0 && !providerSpecified) {
+    throw new Error("reasoning_effort requires an explicit provider and model");
+  }
 }
 function scheduleFromArgs(args, now2) {
   validateScheduleSelector(args);
@@ -22289,7 +22445,7 @@ function registerAutomationTools(service, agent) {
   try {
     register(defineTool({
       name: "automation_create",
-      description: "Create a durable standalone automation for this exact workspace. Each trigger starts a fresh DSH session and does not inherit this conversation. Use an explicit IANA time zone. Minimum interval is five minutes. Default to read-only unless writing files is necessary.",
+      description: "Create a durable standalone automation for this exact workspace. Each trigger starts a fresh DSH session and does not inherit this conversation. Omit model fields to capture this Session selection, or set provider and model to null to follow the live global default. Use an explicit IANA time zone. Minimum interval is five minutes. Default to read-only unless writing files is necessary.",
       parameters: {
         name: { type: "string", required: true },
         prompt: { type: "string", required: true, description: "Self-contained task prompt for every fresh run." },
@@ -22299,6 +22455,9 @@ function registerAutomationTools(service, agent) {
         every_minutes: { type: "integer", description: "Interval in minutes, at least five." },
         time: { type: "string", description: "Local HH:mm for daily or weekly." },
         weekdays: { type: "array", items: { type: "string", enum: WEEKDAYS2 } },
+        provider: { ...NULLABLE_STRING, description: "Provider route to pin. Set provider and model to null to follow the live global default." },
+        model: { ...NULLABLE_STRING, description: "Provider-owned model id. Must be supplied together with provider." },
+        reasoning_effort: { ...NULLABLE_STRING, description: "Adapter-owned effort id. Null uses the pinned model default." },
         permission: { type: "string", enum: ["read-only", "workspace-write"] }
       },
       output: JSON_OUTPUT,
@@ -22306,10 +22465,14 @@ function registerAutomationTools(service, agent) {
         if (exec.agent !== agent || exec.signal.aborted) return json2({ ok: false, code: "cancelled" });
         try {
           const now2 = (/* @__PURE__ */ new Date()).toISOString();
+          validateModelSelector(args, true);
           const value = await service.create(scope, {
             name: args.name,
             prompt: args.prompt,
             schedule: scheduleFromArgs(args, now2),
+            ...args.provider === void 0 ? {} : { provider: args.provider },
+            ...args.model === void 0 ? {} : { model: args.model },
+            ...args.reasoning_effort === void 0 ? {} : { reasoningEffort: args.reasoning_effort },
             permissionPreset: args.permission ?? "read-only"
           }, exec.signal);
           return json2({ ok: true, automation: value });
@@ -22338,7 +22501,7 @@ function registerAutomationTools(service, agent) {
     }));
     register(defineTool({
       name: "automation_update",
-      description: "Update an existing automation in this workspace instead of creating a duplicate. Omitted fields stay unchanged. A replacement schedule requires kind and its matching fields. Resuming starts from future occurrences and does not replay an old backlog.",
+      description: "Update an existing automation in this workspace instead of creating a duplicate. Omitted fields stay unchanged; setting provider and model to null follows the live global default. A replacement schedule requires kind and its matching fields. Resuming starts from future occurrences and does not replay an old backlog.",
       parameters: {
         id: { type: "string", required: true },
         name: { type: "string" },
@@ -22350,6 +22513,9 @@ function registerAutomationTools(service, agent) {
         every_minutes: { type: "integer" },
         time: { type: "string" },
         weekdays: { type: "array", items: { type: "string", enum: WEEKDAYS2 } },
+        provider: { ...NULLABLE_STRING, description: "Replacement provider route. Set provider and model to null to follow the live global default." },
+        model: { ...NULLABLE_STRING, description: "Replacement provider-owned model id. Must be supplied together with provider." },
+        reasoning_effort: { ...NULLABLE_STRING, description: "Replacement adapter-owned effort id. Null uses the pinned model default." },
         permission: { type: "string", enum: ["read-only", "workspace-write"] }
       },
       output: JSON_OUTPUT,
@@ -22357,10 +22523,14 @@ function registerAutomationTools(service, agent) {
         if (exec.agent !== agent || exec.signal.aborted) return json2({ ok: false, code: "cancelled" });
         try {
           validateScheduleSelector(args);
+          validateModelSelector(args, false);
           const input = {};
           if (args.name !== void 0) input.name = String(args.name);
           if (args.prompt !== void 0) input.prompt = String(args.prompt);
           if (args.status !== void 0) input.status = args.status;
+          if (args.provider !== void 0) input.provider = args.provider;
+          if (args.model !== void 0) input.model = args.model;
+          if (args.reasoning_effort !== void 0) input.reasoningEffort = args.reasoning_effort;
           if (args.permission !== void 0) input.permissionPreset = args.permission;
           if (args.kind !== void 0) input.schedule = scheduleFromArgs(args, (/* @__PURE__ */ new Date()).toISOString());
           if (Object.keys(input).length === 0) throw new Error("automation_update requires at least one changed field");
@@ -22448,6 +22618,7 @@ var Config = z2.object({
   runTimeoutMinutes: z2.number().step(1).min(1).max(1440).default(60),
   misfireGraceMinutes: z2.number().step(1).min(0).max(10080).default(15),
   historyLimit: z2.number().step(1).min(1).max(5e3).default(200),
+  archiveRunSessions: z2.boolean().default(false),
   delivery: z2.object({
     target: z2.string().default(""),
     maxDigestChars: z2.number().step(1).min(20).max(4e3).default(500)
@@ -22478,6 +22649,7 @@ async function apply(ctx, rawConfig) {
       runTimeoutMs: config2.runTimeoutMinutes * 6e4,
       misfireGraceMs: config2.misfireGraceMinutes * 6e4,
       historyLimit: config2.historyLimit,
+      archiveRunSessions: config2.archiveRunSessions,
       ...delivery === void 0 ? {} : { delivery }
     });
     const agentTools = /* @__PURE__ */ new Map();

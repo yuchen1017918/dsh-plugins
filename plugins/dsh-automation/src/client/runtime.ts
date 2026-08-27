@@ -1,4 +1,4 @@
-import type { ClientRpc } from './contracts.js'
+import type { ClientLlmApi, ClientRpc } from './contracts.js'
 import type {
   AutomationSnapshot,
   CreateAutomationInput,
@@ -7,6 +7,9 @@ import type {
   MutateRequest,
   RunNowRequest,
   SnapshotRequest,
+  UpdateAutomationInput,
+  UpdateRequest,
+  ModelCatalog,
 } from './protocol.js'
 import { unwrapRpcResult } from './protocol.js'
 
@@ -28,25 +31,21 @@ export interface AutomationRuntime {
   readonly source: AutomationStateSource
   refresh(): Promise<void>
   createAutomation(input: CreateAutomationInput): Promise<void>
+  updateAutomation(automationId: string, expectedRevision: number, input: UpdateAutomationInput): Promise<void>
   mutateAutomation(automationId: string, mutation: MutateRequest['mutation']): Promise<void>
   runNow(automationId: string): Promise<void>
   markRunRead(runId: string): Promise<void>
   openRunSession(runId: string, open: () => Promise<void>): Promise<void>
 }
 
-/** One session-scoped observable; the framework binds it into useAutomationState. */
-export interface AutomationRuntimeScope {
-  readonly sessionId?: string
-  readonly workspaceId?: string
+/** Read the Host-wide catalog without discarding sound providers when peers fail. */
+export async function loadModelCatalog(api: ClientLlmApi): Promise<ModelCatalog> {
+  const response = await api.models({})
+  return unwrapRpcResult<ModelCatalog>(response.result)
 }
 
-export function createAutomationRuntime(rpc: ClientRpc, scope: AutomationRuntimeScope): AutomationRuntime {
-  const scopePayload = (): Record<string, string> => {
-    const payload: Record<string, string> = {}
-    if (scope.sessionId !== undefined && scope.sessionId !== '') payload.sessionId = scope.sessionId
-    if (scope.workspaceId !== undefined && scope.workspaceId !== '') payload.workspaceId = scope.workspaceId
-    return payload
-  }
+/** One session-scoped observable; the framework binds it into useAutomationState. */
+export function createAutomationRuntime(rpc: ClientRpc, sessionId: string): AutomationRuntime {
   let state: AutomationClientState = { phase: 'idle' }
   let refreshPromise: Promise<void> | undefined
   const listeners = new Set<() => void>()
@@ -74,7 +73,7 @@ export function createAutomationRuntime(rpc: ClientRpc, scope: AutomationRuntime
         })
     refreshPromise = (async () => {
       try {
-        const payload: SnapshotRequest = scopePayload()
+        const payload: SnapshotRequest = { sessionId }
         const response = await rpc.call(CHANNEL, 'snapshot', payload)
         const snapshot = unwrapRpcResult<AutomationSnapshot>(response)
         publish({ phase: 'ready', snapshot, refreshedAt: Date.now() })
@@ -105,7 +104,7 @@ export function createAutomationRuntime(rpc: ClientRpc, scope: AutomationRuntime
     await refresh()
   }
   const markRunRead = async (runId: string): Promise<void> => {
-    const payload: MarkReadRequest = { ...scopePayload(), runId }
+    const payload: MarkReadRequest = { sessionId, runId }
     await mutateThenRefresh('mark-read', payload)
   }
 
@@ -113,15 +112,19 @@ export function createAutomationRuntime(rpc: ClientRpc, scope: AutomationRuntime
     source,
     refresh,
     async createAutomation(input) {
-      const payload: CreateRequest = { ...scopePayload(), input }
+      const payload: CreateRequest = { sessionId, input }
       await mutateThenRefresh('create', payload)
     },
+    async updateAutomation(automationId, expectedRevision, input) {
+      const payload: UpdateRequest = { sessionId, automationId, expectedRevision, input }
+      await mutateThenRefresh('update', payload)
+    },
     async mutateAutomation(automationId, mutation) {
-      const payload: MutateRequest = { ...scopePayload(), automationId, mutation }
+      const payload: MutateRequest = { sessionId, automationId, mutation }
       await mutateThenRefresh('mutate', payload)
     },
     async runNow(automationId) {
-      const payload: RunNowRequest = { ...scopePayload(), automationId }
+      const payload: RunNowRequest = { sessionId, automationId }
       await mutateThenRefresh('run-now', payload)
     },
     markRunRead,

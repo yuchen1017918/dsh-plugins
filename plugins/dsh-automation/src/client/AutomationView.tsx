@@ -3,10 +3,14 @@ import type { AutomationViewProps, Translate } from './contracts.js'
 import {
   AutomationFormError,
   buildCreateInput,
+  buildUpdateInput,
   defaultFormState,
   deriveOverview,
   formatSchedule,
   formatRelativeTime,
+  formStateFromAutomation,
+  modelRouteChoices,
+  reasoningEffortChoices,
   shortSessionId,
   type AutomationFormState,
   type ScheduleKind,
@@ -17,6 +21,7 @@ import {
   CalendarIcon,
   CheckIcon,
   PauseIcon,
+  PencilIcon,
   PlayIcon,
   PlusIcon,
   RefreshIcon,
@@ -27,12 +32,15 @@ import type {
   AutomationRunStatus,
   AutomationRunViewModel,
   AutomationViewModel,
+  CreateAutomationInput,
+  ModelCatalog,
+  UpdateAutomationInput,
 } from './protocol.js'
 
 const POLL_INTERVAL_MS = 15_000
 const WEEKDAYS = [1, 2, 3, 4, 5, 6, 7] as const
 
-type BusyAction = 'create' | 'pause' | 'resume' | 'run' | 'read' | 'delete'
+type BusyAction = 'create' | 'update' | 'pause' | 'resume' | 'run' | 'read' | 'delete'
 
 function actionKey(action: BusyAction, id = ''): string {
   return `${action}:${id}`
@@ -67,16 +75,48 @@ function RunStatusBadge({ status, t }: { status: AutomationRunStatus; t: Transla
   )
 }
 
-interface CreateFormProps {
+interface FormCommonProps {
   readonly t: Translate
   readonly busy: boolean
+  readonly loadModelCatalog: () => Promise<ModelCatalog>
   readonly onCancel: () => void
-  readonly onSubmit: (input: ReturnType<typeof buildCreateInput>) => Promise<void>
 }
 
-function CreateAutomationForm({ t, busy, onCancel, onSubmit }: CreateFormProps): JSX.Element {
-  const [form, setForm] = useState<AutomationFormState>(() => defaultFormState())
+type AutomationFormProps = FormCommonProps & ({
+  readonly mode: 'create'
+  readonly onSubmit: (input: CreateAutomationInput) => Promise<void>
+} | {
+  readonly mode: 'edit'
+  readonly automation: AutomationViewModel
+  readonly onSubmit: (input: UpdateAutomationInput) => Promise<void>
+})
+
+function AutomationForm(props: AutomationFormProps): JSX.Element {
+  const { t, busy, loadModelCatalog, onCancel } = props
+  const [form, setForm] = useState<AutomationFormState>(() => props.mode === 'create'
+    ? defaultFormState()
+    : formStateFromAutomation(props.automation))
   const [validationError, setValidationError] = useState<string>()
+  const [catalog, setCatalog] = useState<ModelCatalog>({ groups: [], failures: [] })
+  const [catalogError, setCatalogError] = useState<string>()
+  const [catalogLoading, setCatalogLoading] = useState(true)
+  const [catalogGeneration, setCatalogGeneration] = useState(0)
+
+  useEffect(() => {
+    let live = true
+    setCatalogLoading(true)
+    setCatalogError(undefined)
+    void loadModelCatalog().then((value) => {
+      if (!live) return
+      setCatalog(value)
+      setCatalogLoading(false)
+    }, (error: unknown) => {
+      if (!live) return
+      setCatalogError(error instanceof Error ? error.message : String(error))
+      setCatalogLoading(false)
+    })
+    return () => { live = false }
+  }, [catalogGeneration, loadModelCatalog])
 
   const update = <Key extends keyof AutomationFormState>(key: Key, value: AutomationFormState[Key]): void => {
     setForm(current => ({ ...current, [key]: value }))
@@ -87,12 +127,48 @@ function CreateAutomationForm({ t, busy, onCancel, onSubmit }: CreateFormProps):
       ? form.weekdays.filter(value => value !== day)
       : [...form.weekdays, day])
   }
+  const updateModel = (provider: string | null, model: string | null): void => {
+    setForm(current => ({
+      ...current,
+      provider,
+      model,
+      reasoningEffort: current.provider === provider && current.model === model
+        ? current.reasoningEffort
+        : null,
+    }))
+    setValidationError(undefined)
+  }
+  const routeKey = (provider: string, model: string): string => JSON.stringify([provider, model])
+  const modelChoices = modelRouteChoices(catalog, form.provider, form.model)
+  const unavailableModel = modelChoices.find(choice => choice.unavailable)
+  const effortChoices = reasoningEffortChoices(
+    catalog,
+    form.provider,
+    form.model,
+    form.reasoningEffort,
+  )
+  const selectedCatalogModel = form.provider === null || form.model === null
+    ? undefined
+    : catalog.groups
+      .find(group => group.id === form.provider)
+      ?.models.find(model => model.id === form.model)
+  const defaultEffort = selectedCatalogModel?.reasoning?.defaultEffort
+  const defaultEffortName = defaultEffort === undefined
+    ? undefined
+    : selectedCatalogModel?.reasoning?.efforts.find(effort => effort.id === defaultEffort)?.name
+      ?? defaultEffort
+  const selectedEffort = form.reasoningEffort === null
+    ? undefined
+    : effortChoices.find(choice => choice.id === form.reasoningEffort)
   const submit = (event: FormEvent): void => {
     event.preventDefault()
     try {
-      const input = buildCreateInput(form)
       setValidationError(undefined)
-      void onSubmit(input)
+      if (props.mode === 'create') {
+        void props.onSubmit(buildCreateInput(form))
+      } else {
+        void props.onSubmit(buildUpdateInput(form, props.automation))
+      }
     } catch (error) {
       if (error instanceof AutomationFormError) {
         setValidationError(t(error.key))
@@ -107,8 +183,8 @@ function CreateAutomationForm({ t, busy, onCancel, onSubmit }: CreateFormProps):
       <div className="dsh-automation-create-heading">
         <div>
           <span className="dsh-automation-kicker">{t('header.eyebrow')}</span>
-          <h2>{t('form.title')}</h2>
-          <p>{t('form.subtitle')}</p>
+          <h2>{t(props.mode === 'create' ? 'form.title' : 'form.editTitle')}</h2>
+          <p>{t(props.mode === 'create' ? 'form.subtitle' : 'form.editSubtitle')}</p>
         </div>
         <button className="dsh-automation-button dsh-automation-button--ghost" type="button" onClick={onCancel} disabled={busy}>
           {t('form.cancel')}
@@ -122,8 +198,86 @@ function CreateAutomationForm({ t, busy, onCancel, onSubmit }: CreateFormProps):
         </label>
         <label className="dsh-automation-field dsh-automation-field--wide">
           <span>{t('form.prompt')}</span>
-          <textarea value={form.prompt} maxLength={12_000} rows={4} placeholder={t('form.promptPlaceholder')} onChange={event => update('prompt', event.currentTarget.value)} />
+          <textarea value={form.prompt} maxLength={12_000} rows={props.mode === 'edit' ? 8 : 4} placeholder={t('form.promptPlaceholder')} onChange={event => update('prompt', event.currentTarget.value)} />
         </label>
+
+        <label className="dsh-automation-field">
+          <span>{t('form.model')}</span>
+          <select
+            value={form.provider === null || form.model === null ? '' : routeKey(form.provider, form.model)}
+            onChange={(event) => {
+              const value = event.currentTarget.value
+              if (value === '') {
+                updateModel(null, null)
+                return
+              }
+              const choice = modelChoices.find(item => routeKey(item.provider, item.model) === value)
+              if (choice !== undefined) updateModel(choice.provider, choice.model)
+            }}
+          >
+            <option value="">{t('form.followGlobal')}</option>
+            {unavailableModel !== undefined && (
+              <option value={routeKey(unavailableModel.provider, unavailableModel.model)}>
+                {t('form.currentUnavailable', {
+                  provider: unavailableModel.provider,
+                  model: unavailableModel.model,
+                })}
+              </option>
+            )}
+            {catalog.groups.map(group => (
+              <optgroup key={group.id} label={group.name}>
+                {group.models.map(model => (
+                  <option key={model.id} value={routeKey(group.id, model.id)}>{model.name}</option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
+          <small>{form.provider === null ? t('form.followGlobalHint') : t('form.pinnedModelHint')}</small>
+        </label>
+
+        <label className="dsh-automation-field">
+          <span>{t('form.reasoningEffort')}</span>
+          <select
+            value={form.reasoningEffort ?? ''}
+            disabled={form.provider === null}
+            onChange={event => update('reasoningEffort', event.currentTarget.value === '' ? null : event.currentTarget.value)}
+          >
+            <option value="">
+              {defaultEffortName === undefined
+                ? t('form.modelDefault')
+                : t('form.modelDefaultValue', { effort: defaultEffortName })}
+            </option>
+            {effortChoices.map(effort => (
+              <option key={effort.id} value={effort.id}>
+                {effort.unavailable
+                  ? t('form.effortUnavailable', { effort: effort.name })
+                  : effort.name}
+              </option>
+            ))}
+          </select>
+          <small>{form.provider === null
+            ? t('form.reasoningFollowGlobal')
+            : selectedEffort?.description ?? t('form.reasoningHint')}</small>
+        </label>
+
+        {(catalogLoading || catalogError !== undefined || catalog.failures.length > 0) && (
+          <div className="dsh-automation-catalog-status dsh-automation-field--wide" role="status">
+            {catalogLoading && <span>{t('form.catalogLoading')}</span>}
+            {catalogError !== undefined && (
+              <span className="is-error">{t('form.catalogError', { message: catalogError })}</span>
+            )}
+            {catalog.failures.map(failure => (
+              <span className="is-warning" key={failure.id}>
+                {t('form.catalogFailure', { provider: failure.name, message: failure.message })}
+              </span>
+            ))}
+            {!catalogLoading && (catalogError !== undefined || catalog.failures.length > 0) && (
+              <button type="button" onClick={() => setCatalogGeneration(value => value + 1)}>
+                {t('form.catalogRetry')}
+              </button>
+            )}
+          </div>
+        )}
 
         <fieldset className="dsh-automation-fieldset dsh-automation-field--wide">
           <legend>{t('form.schedule')}</legend>
@@ -201,8 +355,10 @@ function CreateAutomationForm({ t, busy, onCancel, onSubmit }: CreateFormProps):
       <div className="dsh-automation-form-footer">
         <span className="dsh-automation-form-error" role="alert">{validationError}</span>
         <button className="dsh-automation-button dsh-automation-button--primary" type="submit" disabled={busy}>
-          <PlusIcon />
-          {busy ? t('form.submitting') : t('form.submit')}
+          {props.mode === 'create' ? <PlusIcon /> : <PencilIcon />}
+          {busy
+            ? t(props.mode === 'create' ? 'form.submitting' : 'form.saving')
+            : t(props.mode === 'create' ? 'form.submit' : 'form.save')}
         </button>
       </div>
     </form>
@@ -216,12 +372,13 @@ interface AutomationCardProps {
   readonly busyKey: string | undefined
   readonly confirmingDelete: boolean
   readonly onConfirmDelete: (id?: string) => void
+  readonly onEdit: (automation: AutomationViewModel) => void
   readonly onMutate: (id: string, mutation: 'pause' | 'resume' | 'delete') => void
   readonly onRun: (id: string) => void
 }
 
 function AutomationCard(props: AutomationCardProps): JSX.Element {
-  const { automation, now, t, busyKey, confirmingDelete, onConfirmDelete, onMutate, onRun } = props
+  const { automation, now, t, busyKey, confirmingDelete, onConfirmDelete, onEdit, onMutate, onRun } = props
   const isBusy = busyKey?.endsWith(`:${automation.id}`) === true
   return (
     <article className="dsh-automation-card">
@@ -233,6 +390,15 @@ function AutomationCard(props: AutomationCardProps): JSX.Element {
             <div className="dsh-automation-card-badges">
               <AutomationStatusBadge status={automation.status} t={t} />
               <span className="dsh-automation-permission-badge"><ShieldIcon />{t(`card.permission.${automation.permission}`)}</span>
+              <span className="dsh-automation-model-badge">
+                {automation.provider === null || automation.model === null
+                  ? t('card.modelGlobal')
+                  : t('card.modelPinned', {
+                      provider: automation.provider,
+                      model: automation.model,
+                      effort: automation.reasoningEffort ?? t('form.modelDefault'),
+                    })}
+              </span>
             </div>
           </div>
         </div>
@@ -240,6 +406,10 @@ function AutomationCard(props: AutomationCardProps): JSX.Element {
       </div>
 
       <p className="dsh-automation-prompt">{automation.prompt}</p>
+      <details className="dsh-automation-prompt-details">
+        <summary>{t('card.viewPrompt')}</summary>
+        <pre>{automation.prompt}</pre>
+      </details>
       <div className="dsh-automation-schedule-line">
         <CalendarIcon />
         <strong>{formatSchedule(automation.schedule, t)}</strong>
@@ -270,6 +440,9 @@ function AutomationCard(props: AutomationCardProps): JSX.Element {
         </div>
       ) : (
         <div className="dsh-automation-card-actions">
+          <button className="dsh-automation-button dsh-automation-button--ghost" type="button" onClick={() => onEdit(automation)} disabled={isBusy}>
+            <PencilIcon />{t('card.edit')}
+          </button>
           <button className="dsh-automation-button dsh-automation-button--ghost" type="button" onClick={() => onRun(automation.id)} disabled={isBusy}>
             <PlayIcon />{t('card.runNow')}
           </button>
@@ -286,7 +459,7 @@ function AutomationCard(props: AutomationCardProps): JSX.Element {
   )
 }
 
-function RecentRun({ run, now, t, busy, onOpen, onMarkRead }: {
+export function RecentRun({ run, now, t, busy, onOpen, onMarkRead }: {
   run: AutomationRunViewModel
   now: Date
   t: Translate
@@ -311,7 +484,12 @@ function RecentRun({ run, now, t, busy, onOpen, onMarkRead }: {
       {(run.summary !== undefined || run.error !== undefined) && (
         <p className={run.error === undefined ? '' : 'is-error'}>{run.error ?? run.summary}</p>
       )}
-      {run.sessionId !== undefined && (
+      {run.sessionId !== undefined && run.sessionArchived && (
+        <span className="dsh-automation-session-id dsh-automation-session-id--archived" title={run.sessionId}>
+          {t('run.sessionArchived', { id: shortSessionId(run.sessionId) })}
+        </span>
+      )}
+      {run.sessionId !== undefined && !run.sessionArchived && (
         <button className="dsh-automation-session-id" type="button" onClick={() => onOpen(run.id, run.sessionId!)}>
           {t('run.openSession', { id: shortSessionId(run.sessionId) })}
         </button>
@@ -327,10 +505,12 @@ function RecentRun({ run, now, t, busy, onOpen, onMarkRead }: {
 
 /** Native conversation view: all data and effects arrive through the slot's four shares. */
 export function AutomationView({
-  t, useAutomationState, refresh, createAutomation, mutateAutomation, runNow, markRunRead, openSession,
+  t, useAutomationState, refresh, createAutomation, updateAutomation, mutateAutomation, runNow, markRunRead,
+  loadModelCatalog, openSession,
 }: AutomationViewProps): JSX.Element {
   const state = useAutomationState(value => value)
   const [showCreate, setShowCreate] = useState(false)
+  const [editingAutomation, setEditingAutomation] = useState<AutomationViewModel>()
   const [busyKey, setBusyKey] = useState<string>()
   const [actionError, setActionError] = useState<string>()
   const [confirmDeleteId, setConfirmDeleteId] = useState<string>()
@@ -359,7 +539,10 @@ export function AutomationView({
   const onMutate = (id: string, mutation: 'pause' | 'resume' | 'delete'): void => {
     void perform(actionKey(mutation, id), async () => {
       await mutateAutomation(id, mutation)
-      if (mutation === 'delete') setConfirmDeleteId(undefined)
+      if (mutation === 'delete') {
+        setConfirmDeleteId(undefined)
+        if (editingAutomation?.id === id) setEditingAutomation(undefined)
+      }
     })
   }
   const onRun = (id: string): void => {
@@ -377,10 +560,23 @@ export function AutomationView({
       setShowCreate(false)
     })
   }
+  const onUpdate = async (input: UpdateAutomationInput): Promise<void> => {
+    const automation = editingAutomation
+    if (automation === undefined) return
+    await perform(actionKey('update', automation.id), async () => {
+      await updateAutomation(automation.id, automation.revision, input)
+      setEditingAutomation(undefined)
+    })
+  }
+  const onEdit = (automation: AutomationViewModel): void => {
+    setShowCreate(false)
+    setConfirmDeleteId(undefined)
+    setEditingAutomation(automation)
+  }
 
   if (snapshot === undefined && (state.phase === 'idle' || state.phase === 'loading')) {
     return (
-      <div className="dsh-automation-shell dsh-automation-centered" role="status">
+      <div className="dsh-automation-shell dsh-automation-centered" data-conversation-composer-overlay="" role="status">
         <span className="dsh-automation-loader"><AutomationIcon /></span>
         <span>{t('loading')}</span>
       </div>
@@ -389,7 +585,7 @@ export function AutomationView({
 
   if (snapshot === undefined) {
     return (
-      <div className="dsh-automation-shell dsh-automation-centered">
+      <div className="dsh-automation-shell dsh-automation-centered" data-conversation-composer-overlay="">
         <span className="dsh-automation-error-icon"><AlertIcon /></span>
         <h2>{t('error.title')}</h2>
         <p>{state.error}</p>
@@ -401,7 +597,7 @@ export function AutomationView({
   }
 
   return (
-    <div className="dsh-automation-shell">
+    <div className="dsh-automation-shell" data-conversation-composer-overlay="">
       <header className="dsh-automation-header">
         <div className="dsh-automation-heading">
           <span className="dsh-automation-logo"><AutomationIcon /></span>
@@ -411,7 +607,10 @@ export function AutomationView({
             <p>{t('header.subtitle')}</p>
           </div>
         </div>
-        <button className="dsh-automation-button dsh-automation-button--primary" type="button" onClick={() => setShowCreate(value => !value)}>
+        <button className="dsh-automation-button dsh-automation-button--primary" type="button" onClick={() => {
+          setEditingAutomation(undefined)
+          setShowCreate(value => !value)
+        }}>
           {showCreate ? <PauseIcon /> : <PlusIcon />}
           {showCreate ? t('header.closeCreate') : t('header.create')}
         </button>
@@ -423,7 +622,27 @@ export function AutomationView({
       </div>
 
       {showCreate && (
-        <CreateAutomationForm t={t} busy={busyKey === actionKey('create')} onCancel={() => setShowCreate(false)} onSubmit={onCreate} />
+        <AutomationForm
+          mode="create"
+          t={t}
+          busy={busyKey === actionKey('create')}
+          loadModelCatalog={loadModelCatalog}
+          onCancel={() => setShowCreate(false)}
+          onSubmit={onCreate}
+        />
+      )}
+
+      {editingAutomation !== undefined && (
+        <AutomationForm
+          key={`${editingAutomation.id}:${editingAutomation.revision}`}
+          mode="edit"
+          automation={editingAutomation}
+          t={t}
+          busy={busyKey === actionKey('update', editingAutomation.id)}
+          loadModelCatalog={loadModelCatalog}
+          onCancel={() => setEditingAutomation(undefined)}
+          onSubmit={onUpdate}
+        />
       )}
 
       <section className="dsh-automation-stats" aria-label={t('header.title')}>
@@ -461,6 +680,7 @@ export function AutomationView({
                   busyKey={busyKey}
                   confirmingDelete={confirmDeleteId === automation.id}
                   onConfirmDelete={setConfirmDeleteId}
+                  onEdit={onEdit}
                   onMutate={onMutate}
                   onRun={onRun}
                 />
